@@ -1,0 +1,41 @@
+[build-system]
+requires = ["poetry-core>=1.0.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+name = "cubert_pansharp"
+version = "0.1.0"
+description = "Pansharpening for the Cubert x20 camera"
+authors = ["Darius Couchard <darius.couchard@mil.be>"]
+readme = "README.md"
+packages = [
+    { include = "cubert_pansharp", from = "src" },
+]
+
+[tool.poetry.dependencies]
+python = "^3.12"
+matplotlib = "3.10.7"
+numpy = "2.2.6"
+scikit-base = "0.13.0"
+scikit-image = "0.26.0"
+scikit-learn = "1.7.2"
+scipy = "1.16.3"
+torch = "2.9.1"
+torchvision = "0.24.1"
+tqdm = "4.67.1"
+wandb = "0.23.0"
+romatch-roicat = "0.1.1"
+torchmetrics = "1.9.0"
+omegaconf = "2.3.0"
+spectral = "0.24"
+
+[tool.poetry.dev-dependencies]
+pytest = "^7.0"
+black = "^23.0"
+flake8 = "^6.0"
+mypy = "^1.0"
+ipympl = "0.9.8"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
