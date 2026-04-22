@@ -14,6 +14,8 @@ model:
   n_dense: 1
   n_rcam: 1
   part_loss_alpha: 0.5
+  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation_cubert30m/srf_model.pth
+  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation_cubert30m/psf_model.pth
 optimizer:
   name: adam
   learning_rate: 1e-3

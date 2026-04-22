@@ -210,7 +210,6 @@ __marimo__/
 data/
 notebooks/runs/
 .vscode/
-/models/
 outputs/
 output_figures/
 wandb/
@@ -218,7 +217,6 @@ notebooks/rf_mine_model/subset/
 notebooks/rf_mine_model/*.joblib
 multirun/
 notebooks/catboost_info/
-models/
 database/
 output/
 

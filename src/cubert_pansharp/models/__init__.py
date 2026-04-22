@@ -1,0 +1,107 @@
+from abc import ABC, abstractmethod
+from pathlib import Path
+from functools import cached_property
+
+import torch
+import torch.nn as nn
+from omegaconf import DictConfig
+
+
+class SuperResolutionModel(ABC, nn.Module):
+
+    model_cfg: DictConfig
+
+    def __init__(self):
+        super().__init__()
+        self._val_dataset_statistics = None
+
+    @property
+    def _device(self):
+        return next(self.parameters(), self.buffers()).device  # type: ignore
+
+    @abstractmethod
+    def loss(self, outputs: torch.Tensor, inputs: torch.Tensor, epoch: int = 0, **kwargs) -> tuple[torch.Tensor, dict]:
+        pass
+
+    @abstractmethod
+    def train_epoch(self, optimizer: torch.optim.Optimizer, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> dict:
+        pass
+
+    @abstractmethod
+    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> tuple[float, dict]:
+        pass
+
+    @staticmethod
+    def build_model(cfg: DictConfig) -> "SuperResolutionModel":
+        from cubert_pansharp.models.fusion import RCAMFusionNetwork, RCAMUnsupervisedFusionNetwork
+        
+        if hasattr(cfg, "model"):
+            model_cfg = cfg.model  # When initializing new model, full config is provided
+        else:  # Loaded model, provided cfg is already the model config itself
+            model_cfg = cfg
+
+        if model_cfg.name.lower() == "rcam_fusion":
+            model = RCAMFusionNetwork(
+                hsi_bands=model_cfg.hsi_bands,
+                hsi_width=model_cfg.hsi_width,
+                hsi_height=model_cfg.hsi_height,
+                msi_bands=model_cfg.msi_bands,
+                msi_width=model_cfg.msi_width,
+                msi_height=model_cfg.msi_height,
+                upsample_steps=model_cfg.upsample_steps,
+                n_features=model_cfg.n_features,
+                n_dense=model_cfg.n_dense,
+                n_rcam=model_cfg.n_rcam,
+                part_loss_alpha=model_cfg.part_loss_alpha,
+            )
+        elif model_cfg.name.lower() == "rcam_fusion_unsupervised":
+            model = RCAMUnsupervisedFusionNetwork(
+                hsi_bands=model_cfg.hsi_bands,
+                hsi_width=model_cfg.hsi_width,
+                hsi_height=model_cfg.hsi_height,
+                msi_bands=model_cfg.msi_bands,
+                msi_width=model_cfg.msi_width,
+                msi_height=model_cfg.msi_height,
+                srf_model_path=Path(model_cfg.srf_model_path),
+                psf_model_path=Path(model_cfg.psf_model_path),
+                upsample_steps=model_cfg.upsample_steps,
+                n_features=model_cfg.n_features,
+                n_dense=model_cfg.n_dense,
+                n_rcam=model_cfg.n_rcam,
+                part_loss_alpha=model_cfg.part_loss_alpha,
+            )
+        else:
+            raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
+        
+        model.model_cfg = model_cfg
+        return model
+
+    def save(self, save_path: Path):
+        torch.save(
+            {
+                "model_state_dict": self.state_dict(),
+                "model_cfg": self.model_cfg,
+            },
+            save_path,
+        )
+
+    @staticmethod
+    def load(load_path: Path) -> "SuperResolutionModel":
+        checkpoint = torch.load(load_path, map_location="cpu", weights_only=False)
+        if "model_cfg" not in checkpoint:
+            raise ValueError(f"Checkpoint at {load_path} does not contain model configuration.")
+        model = SuperResolutionModel.build_model(checkpoint["model_cfg"])
+        model.load_state_dict(checkpoint["model_state_dict"])
+        return model
+    
+    def load_subset_weights(self, subset_weights: dict | str | Path):
+        if isinstance(subset_weights, (str, Path)):
+            subset_weights = torch.load(subset_weights, map_location=self._device)["model"]
+
+        own_state = self.state_dict()
+        missing_keys = [k for k in subset_weights.keys() if k not in own_state]  # type: ignore
+        if len(missing_keys) != 0:
+            raise KeyError(f"The following keys are missing in the model state dict: {missing_keys}")
+        
+        own_state.update(subset_weights)  # type: ignore
+        self.load_state_dict(own_state)
