@@ -69,6 +69,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 n_dense=model_cfg.n_dense,
                 n_rcam=model_cfg.n_rcam,
                 part_loss_alpha=model_cfg.part_loss_alpha,
+                freeze_srf=model_cfg.freeze_srf,
+                freeze_psf=model_cfg.freeze_psf,
             )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")

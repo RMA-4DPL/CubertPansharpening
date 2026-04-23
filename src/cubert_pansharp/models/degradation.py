@@ -5,6 +5,91 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+class AnisotropicPSFKernel(nn.Module):
+    def __init__(self, kernel_size: int = 7):
+        super(AnisotropicPSFKernel, self).__init__()
+        self.kernel_size = kernel_size
+
+        self.lambda_1 = nn.Parameter(torch.tensor([1.5]))
+        self.lambda_2 = nn.Parameter(torch.tensor([1.5]))
+        self.theta = nn.Parameter(torch.tensor([0.0]))
+
+    def get_kernel(self):
+        # 1. Create a coordinate grid [-k/2, k/2]
+        ax = torch.linspace(-(self.kernel_size // 2), self.kernel_size // 2, self.kernel_size)
+        # Use .to(device) to ensure grid is on the same device as parameters
+        device = self.lambda_1.device
+
+        ax = ax.to(device)
+        yy, xx = torch.meshgrid(ax, ax, indexing='ij')
+        xy = torch.stack([xx.flatten(), yy.flatten()], dim=0) # [2, kernel_size^2]
+
+        # 2. Construct Rotation Matrix R(θ)
+        cos_t = torch.cos(self.theta)
+        sin_t = torch.sin(self.theta)
+        R = torch.stack([
+            torch.cat([cos_t, -sin_t]),
+            torch.cat([sin_t, cos_t])
+        ]).reshape(2, 2)
+
+        # 3. Construct Covariance Matrix Σ = R * diag(λ1, λ2) * R^T
+        # We use softplus/abs to ensure λ > 0 (physical constraint)
+        L = torch.diag(torch.cat([torch.abs(self.lambda_1), torch.abs(self.lambda_2)]))
+        Sigma = R @ L @ R.t()
+
+        # 4. Compute Kernel K ∝ exp(-0.5 * x^T * Σ^-1 * x)
+        # Instead of inverting Sigma directly, we use the property that 
+        # Sigma^-1 = R * diag(1/λ1, 1/λ2) * R^T
+        diagonal_values = torch.cat([1.0 / (torch.abs(self.lambda_1) + 1e-8), 
+                             1.0 / (torch.abs(self.lambda_2) + 1e-8)])
+        L_inv = torch.diag_embed(diagonal_values)
+
+        Sigma_inv = R @ L_inv @ R.t()
+
+        # x^T * Sigma_inv * x calculation for all points in the grid
+        # result shape: [kernel_size^2]
+        quad_form = torch.sum(xy * (Sigma_inv @ xy), dim=0)
+        kernel = torch.exp(-0.5 * quad_form)
+        
+        # Reshape to 2D and Normalize (Sum to 1)
+        kernel = kernel.reshape(self.kernel_size, self.kernel_size)
+        kernel = kernel / (kernel.sum() + 1e-8)
+        
+        return kernel
+    
+    def forward(self, x, target_size):
+        """
+        x: High resolution image (N, C, H, W)
+        target_size: (h, w) of the low resolution image
+        """
+        kernel = self.get_kernel()
+        
+        # Format kernel for group convolution: (C, 1, k, k)
+        kernel = kernel.view(1, 1, self.kernel_size, self.kernel_size)
+        kernel = kernel.repeat(x.shape[1], 1, 1, 1)
+
+        # 1. Blur using the generated anisotropic kernel
+        # Padding is set to half kernel size to keep spatial dimensions before interpolation
+        padding = self.kernel_size // 2
+        blurred = F.conv2d(x, kernel, padding=padding, groups=x.shape[1])
+
+        # 2. Downsample (Bicubic decimation)
+        downsampled = F.interpolate(
+            blurred, 
+            size=target_size, 
+            mode='bicubic', 
+            align_corners=False
+        )
+
+        return downsampled
+
+    @classmethod
+    def from_weights(cls, path: Path) -> "AnisotropicPSFKernel":
+        model = cls()
+        state_dict = torch.load(path, map_location="cpu")
+        model.load_state_dict(state_dict)
+        return model
+
 
 class PSFModel(nn.Module):
     def __init__(self, kernel_size: int = 7):

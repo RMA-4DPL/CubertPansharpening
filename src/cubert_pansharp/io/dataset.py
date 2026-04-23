@@ -54,23 +54,29 @@ class SuperResolutionDataset(Dataset):
 
         input_hsi = torch.from_numpy(data["hsi"]).permute(2, 0, 1)  # Convert to [C, H, W]
         input_msi = torch.from_numpy(data["msi"]).squeeze().unsqueeze(-1).permute(2, 0, 1)  # Convert to [C, H, W]
-        gt = torch.from_numpy(data["gt"]).permute(2, 0, 1)  # Convert to [C, H, W]
 
         n_bands = input_hsi.shape[0]
         psf = torch.from_numpy(data["psf"]).unsqueeze(0).repeat(n_bands, 1, 1).float()  # Convert to [C, K, K]
         srf = torch.from_numpy(data["F"]).float()  # [1, num_bands]
 
-        # input_hsi = input_hsi.to(self.device)
-        # input_msi = input_msi.to(self.device)
-        # gt = gt.to(self.device)
-
-        return {
+        batch = {
             "lr_hsi": input_hsi,
             "hr_msi": input_msi,
-            "hr_hsi": gt,
             "psf": psf,
             "srf": srf,
         }
+
+        if "gt" in data.keys():
+            gt = torch.from_numpy(data["gt"]).permute(2, 0, 1)  # Convert to [C, H, W]
+            batch["hr_hsi"] = gt
+
+        partial_downsampled_keys = [
+            key for key in data.keys() if key.startswith("lr_hsi_div")
+        ]
+        for key in partial_downsampled_keys:
+            batch[key] = torch.from_numpy(data[key]).permute(2, 0, 1)  # Convert to [C, H, W]
+
+        return batch
 
 def build_transformer(cfg: DictConfig) -> transforms.Compose:
     transformation_modules = []

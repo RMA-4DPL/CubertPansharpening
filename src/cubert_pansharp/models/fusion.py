@@ -8,9 +8,8 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.models.degradation import PSFModel, SRFModel
-from cubert_pansharp.models.metrics import compute_metrics_torch
-from cubert_pansharp.preprocessing.hsi import apply_psf_torch, apply_srf_torch
+from cubert_pansharp.models.degradation import PSFModel, SRFModel, AnisotropicPSFKernel
+from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch
 from cubert_pansharp.logging import get_logger
 
 logger = get_logger()
@@ -266,7 +265,10 @@ class RCAMFusionNetwork(SuperResolutionModel):
         for batch in tqdm(
             dataloader, total=len(dataloader), desc="Computing stats on val dataset..."
         ):
-            target = batch["hr_hsi"]
+            if "hr_hsi" in batch:
+                target = batch["hr_hsi"]
+            else:
+                target = batch["lr_hsi"]
 
             min_value = min(min_value, target.min().item())
             max_value = max(max_value, target.max().item())
@@ -349,9 +351,13 @@ class RCAMFusionNetwork(SuperResolutionModel):
         epoch_stats = defaultdict(float)
 
         for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training on epoch {epoch + 1}"):
-            input_hsi, input_msi, target = batch["lr_hsi"], batch["hr_msi"], batch["hr_hsi"]
+            input_hsi, input_msi = batch["lr_hsi"], batch["hr_msi"]
             input_hsi = input_hsi.to(self._device)
             input_msi = input_msi.to(self._device)
+
+            target = None
+            if "hr_hsi" in batch:
+                target = batch["hr_hsi"].to(self._device)
 
             psf = batch.get("psf", None)
             if psf is not None:
@@ -359,11 +365,9 @@ class RCAMFusionNetwork(SuperResolutionModel):
             srf = batch.get("srf", None)
             if srf is not None:
                 srf = srf.to(self._device)
-
-            target = target.to(self._device)
             
-            partial_targets = [batch[key] for key in batch.keys() if key.startswith("lr_hsi_div")]
-
+            partial_targets = [batch[key].to(self._device) for key in batch.keys() if key.startswith("lr_hsi_div")]
+                
             optimizer.zero_grad()
 
             output, partial_outputs = self(input_hsi, input_msi)
@@ -402,9 +406,13 @@ class RCAMFusionNetwork(SuperResolutionModel):
 
         with torch.no_grad():
             for batch in tqdm(dataloader, total=len(dataloader), desc="Running validation..."):
-                input_hsi, input_msi, target = batch["lr_hsi"], batch["hr_msi"], batch["hr_hsi"]
+                input_hsi, input_msi = batch["lr_hsi"], batch["hr_msi"]
                 input_hsi = input_hsi.to(self._device)
                 input_msi = input_msi.to(self._device)
+
+                target = None
+                if "hr_hsi" in batch:
+                    target = batch["hr_hsi"].to(self._device)
                 
                 psf = batch.get("psf", None)
                 if psf is not None:
@@ -413,10 +421,8 @@ class RCAMFusionNetwork(SuperResolutionModel):
                 if srf is not None:
                     srf = srf.to(self._device)
 
-                target = target.to(self._device)
-
                 partial_targets = [
-                    batch[key] for key in batch.keys() if key.startswith("lr_hsi_div")
+                    batch[key].to(self._device) for key in batch.keys() if key.startswith("lr_hsi_div")
                 ]
 
                 output, partial_outputs = self(input_hsi, input_msi)
@@ -507,6 +513,8 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         n_dense: int = 4,
         n_rcam: int = 4,
         part_loss_alpha: float = 0.1,
+        freeze_srf: bool = True,
+        freeze_psf: bool = True,
     ):
         super().__init__(
             hsi_bands=hsi_bands,
@@ -523,11 +531,18 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         )
         # Initialize the psf and srf models with the provided weights, and freeze them for training.
         self.srf_model = SRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
-        self.psf_model = PSFModel.from_weights(psf_model_path)
+        self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
+
+        if freeze_srf:
+            for param in self.srf_model.parameters():
+                param.requires_grad = False
+        if freeze_psf:
+            for param in self.psf_model.parameters():
+                param.requires_grad = False
 
     @override        
     def loss(
-        self, outputs: torch.Tensor, targets: torch.Tensor, epoch: int = 0, **kwargs
+        self, outputs: torch.Tensor, targets: torch.Tensor | None, epoch: int = 0, **kwargs
     ) -> tuple[torch.Tensor, dict]:
         partial_outputs = kwargs.get("partial_outputs", [])
         partial_targets = kwargs.get("partial_targets", [])
@@ -539,7 +554,6 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         loss_dict = {}
         loss = 0
 
-        # obtained_msi = apply_srf_torch(outputs, srf)
         obtained_msi = self.srf_model(outputs)
         msi_loss = F.mse_loss(obtained_msi, input_msi, reduction="mean")
         loss_dict["Main Loss MSI"] = msi_loss.item()
@@ -548,23 +562,30 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         hsi_loss = F.mse_loss(obtained_hsi, input_hsi, reduction="mean")
         loss_dict["Main Loss HSI"] = hsi_loss.item()
 
-        loss = msi_loss + hsi_loss
+        sam_loss = compute_sam_torch(obtained_hsi, input_hsi)
+        loss_dict["Main Loss SAM"] = sam_loss.item()
 
-        # for idx, (part_output, part_target) in enumerate(zip(partial_outputs, partial_targets)):
-        #     # We compare the output to the panchromatic image
-        #     obtained_msi = apply_srf_torch(part_output, srf)
-        #     msi_loss = F.mse_loss(obtained_msi, part_target, reduction="mean")
-        #     loss_dict[f"Partial Loss #{idx} MSI"] = msi_loss.item()
+        loss = msi_loss + hsi_loss + (0.1 * sam_loss)
+
+        for idx, (part_output, part_target) in enumerate(zip(partial_outputs, partial_targets)):
+            # We compare the output to the panchromatic image
+            obtained_msi = self.srf_model(part_output)
+            part_input_msi = F.interpolate(input_msi, size=part_target.shape[2:], mode="nearest")
+            msi_loss = F.mse_loss(obtained_msi, part_input_msi, reduction="mean")
+            loss_dict[f"Partial Loss #{idx} MSI"] = msi_loss.item()
             
-        #     obtained_hsi = apply_psf_torch(part_output, psf, downsample_factor=2)
-        #     hsi_loss = F.mse_loss(obtained_hsi, part_target, reduction="mean")
-        #     loss_dict[f"Partial Loss #{idx} HSI"] = hsi_loss.item()
+            obtained_hsi = self.psf_model(part_output, target_size=part_target.shape[2:])
+            hsi_loss = F.mse_loss(obtained_hsi, part_target, reduction="mean")
+            loss_dict[f"Partial Loss #{idx} HSI"] = hsi_loss.item()
 
-        #     loss += self.part_loss_alpha * (msi_loss + hsi_loss)
+            sam_loss = compute_sam_torch(obtained_hsi, part_target)
+            loss_dict[f"Partial Loss #{idx} SAM"] = sam_loss.item()
+
+            loss += self.part_loss_alpha * (msi_loss + hsi_loss + (0.1 * sam_loss))
 
         loss_dict["Loss"] = loss.item()
 
-        if not self.training:
+        if not self.training and targets is not None:
             if self.val_dataset_statistics is None:
                 raise RuntimeError("Validation dataset statistics weren't computed.")
             metrics = compute_metrics_torch(

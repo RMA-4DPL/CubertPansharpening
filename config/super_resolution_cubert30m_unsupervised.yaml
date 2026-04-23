@@ -11,30 +11,32 @@ model:
   msi_height: 400
   upsample_steps: 2
   n_features: 64
-  n_dense: 1
-  n_rcam: 1
+  n_dense: 4
+  n_rcam: 4
   part_loss_alpha: 0.5
-  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation_cubert30m/srf_model.pth
-  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation_cubert30m/psf_model.pth
+  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation/2026-04-22_15-21-25/best_srf_model_psnr.pth
+  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation/2026-04-22_15-21-25/best_psf_model_ssim.pth
+  freeze_srf: False
+  freeze_psf: False
 optimizer:
   name: adam
   learning_rate: 1e-3
 training:
-  num_epochs: 100
+  num_epochs: 400
   batch_size: 4
 scheduler:
-  name: cosine
+  name: cosine_warm_restarts
   final_lr: 1e-4
   patiance: 30
   factor: 0.5
   metric: SSIM
   warmup_epochs: 20
 report:
-  report_fn: report_fusion_superresolution
+  report_fn: report_fusion_superresolution_plotless
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data/
+  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_progressive/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
   val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
   tile_size: [100, 100]

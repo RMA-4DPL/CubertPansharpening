@@ -7,6 +7,7 @@ from omegaconf import DictConfig
 import matplotlib
 import matplotlib.pyplot as plt
 import wandb
+from skimage.io import imsave
 
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.preprocessing.hsi import hsi_to_rgb, default_srf
@@ -16,6 +17,48 @@ def build_report_function(report_fn_name: str) -> Callable:
         return report_fusion_superresolution
     else:
         raise ValueError(f"Report function {report_fn_name} not recognized/supported.")
+
+def report_fusion_superresolution_plotless(
+    save_folder: Path,
+    val_dataset: DataLoader,
+    model: SuperResolutionModel,
+    cfg: DictConfig,
+    epoch: Optional[int] = None) -> None:
+    model.eval()
+
+    if epoch is not None:
+        save_folder = save_folder / f"epoch_{epoch:04d}.txt"
+    save_folder.mkdir(parents=True, exist_ok=True)
+
+    batch = next(iter(val_dataset))
+    input_hsi, input_msi = batch["lr_hsi"], batch["hr_msi"]
+
+    target = None
+    if "hr_hsi" in batch:
+        target = batch["hr_hsi"].to(model._device)
+
+    input_hsi = input_hsi.to(model._device)
+    input_msi = input_msi.to(model._device)
+
+    with torch.no_grad():
+        output, _ = model(input_hsi, input_msi)
+    
+    input_hsi = input_hsi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
+    input_msi = input_msi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
+    output = output.cpu().detach().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C] 
+
+    if target is not None:
+        target = target.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
+
+    srf = default_srf(input_hsi.shape[-1])
+
+    for i in range(input_hsi.shape[0]):
+        imsave(save_folder / f"input_hsi_{i}.tif", hsi_to_rgb(input_hsi[i], srf))
+        imsave(save_folder / f"input_msi_{i}.tif", input_msi[i])
+        imsave(save_folder / f"output_{i}.tif", hsi_to_rgb(output[i], srf))
+        if target is not None:
+            imsave(save_folder / f"target_{i}.tif", hsi_to_rgb(target[i], srf))
+
 
 
 def report_fusion_superresolution(
@@ -31,23 +74,29 @@ def report_fusion_superresolution(
     save_folder.mkdir(parents=True, exist_ok=True)
 
     batch = next(iter(val_dataset))
-    input_hsi, input_msi, target = batch["lr_hsi"], batch["hr_msi"], batch["hr_hsi"]
+    input_hsi, input_msi = batch["lr_hsi"], batch["hr_msi"]
+
+    target = None
+    if "hr_hsi" in batch:
+        target = batch["hr_hsi"].to(model._device)
 
     input_hsi = input_hsi.to(model._device)
     input_msi = input_msi.to(model._device)
-    target = target.to(model._device)
 
     with torch.no_grad():
         output, _ = model(input_hsi, input_msi)
 
     input_hsi = input_hsi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
     input_msi = input_msi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
-    target = target.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
     output = output.cpu().detach().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
+
+    if target is not None:
+        target = target.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
 
     srf = default_srf(input_hsi.shape[-1])
 
-    fig, axis = plt.subplots(nrows=input_hsi.shape[0], ncols=4, figsize=(5 * 4, 5 * input_hsi.shape[0]))
+    ncols = 3 + (1 if target is not None else 0)
+    fig, axis = plt.subplots(nrows=input_hsi.shape[0], ncols=ncols, figsize=(5 * ncols, 5 * input_hsi.shape[0]))
 
     for i in range(input_hsi.shape[0]):
         axis_row = axis[i] if input_hsi.shape[0] > 1 else axis
@@ -65,9 +114,12 @@ def report_fusion_superresolution(
         axis_row[2].set_title("Output (RGB Composite)")
         axis_row[2].axis("off")
 
-        axis_row[-1].imshow(hsi_to_rgb(target[i], srf) ** 0.4)
-        axis_row[-1].set_title("Ground Truth HSI (RGB Composite)")
-        axis_row[-1].axis("off")
+        if target is not None:
+            axis_row[-1].imshow(hsi_to_rgb(target[i], srf) ** 0.4)
+            axis_row[-1].set_title("Ground Truth HSI (RGB Composite)")
+            axis_row[-1].axis("off")
+        else:
+            axis_row[-1].axis("off")
 
     fig.tight_layout()
 
