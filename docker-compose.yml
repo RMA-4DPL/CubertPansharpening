@@ -2,6 +2,7 @@ services:
   vscode-env:
     build: .
     container_name: cubert_pansharp_dev
+    shm_size: '64gb'
     tty: true
     stdin_open: true
     volumes:

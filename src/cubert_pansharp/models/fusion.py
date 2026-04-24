@@ -530,8 +530,16 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
             part_loss_alpha=part_loss_alpha,
         )
         # Initialize the psf and srf models with the provided weights, and freeze them for training.
-        self.srf_model = SRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
-        self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
+        if srf_model_path is not None:
+            self.srf_model = SRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
+        else:
+            self.srf_model = SRFModel(n_bands=hsi_bands)
+        
+        if psf_model_path is not None:
+            self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
+        else:
+            kernel_size = 7  # Common size for PSF kernels, but can be tuned.
+            self.psf_model = AnisotropicPSFKernel(kernel_size=kernel_size)
 
         if freeze_srf:
             for param in self.srf_model.parameters():
