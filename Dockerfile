@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 # Install dependencies
 RUN apt-get update && apt-get install -y \
-    wget curl git build-essential ca-certificates \
+    wget curl git build-essential ca-certificates screen \
     && rm -rf /var/lib/apt/lists/*
 
 # Install VS Code Server
