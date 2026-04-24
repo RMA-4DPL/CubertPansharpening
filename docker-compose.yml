@@ -1,0 +1,22 @@
+services:
+  vscode-env:
+    build: .
+    container_name: cubert_pansharp_dev
+    tty: true
+    stdin_open: true
+    volumes:
+      # General workspace
+      - /raid/home/tobias.hupel:/home
+      # The repository itself (maps to the location where 'pip -e' was run)
+      - .:/repo
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - SHELL=/bin/bash
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
