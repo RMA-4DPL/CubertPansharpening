@@ -157,6 +157,12 @@ def train_superresolution(
             memory_reserved = torch.cuda.memory_reserved(device) / (1024 ** 2)  # Convert to MB
             logger.info(f"Epoch {epoch+1}: Memory allocated: {memory_allocated:.2f} MB, Memory reserved: {memory_reserved:.2f} MB")
 
+            # Save the model at regular intervals if enabled
+            if cfg.training.get("save_interval", None) is not None:
+                if epoch % cfg.training.save_interval == 0:
+                    model_save_path = save_folder / f"model_epoch_{epoch}.pth"
+                    model.save(model_save_path)
+                    logger.info(f"Model saved at epoch {epoch+1} to: {model_save_path.as_posix()}")
 
 
     except KeyboardInterrupt:

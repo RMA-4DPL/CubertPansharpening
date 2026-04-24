@@ -585,9 +585,10 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
 
         loss_dict["Loss"] = loss.item()
 
-        if not self.training and targets is not None:
+        if not self.training:
             if self.val_dataset_statistics is None:
                 raise RuntimeError("Validation dataset statistics weren't computed.")
+
             if targets is None:
                 logger.warning(
                     "No ground truth target provided for validation, we compute the metrics by "
