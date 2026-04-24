@@ -11,8 +11,8 @@ model:
   msi_height: 800
   upsample_steps: 1
   n_features: 64
-  n_dense: 2
-  n_rcam: 2
+  n_dense: 3
+  n_rcam: 3
   part_loss_alpha: 0.5
   srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation/2026-04-23_13-30-59/best_srf_model_psnr.pth
   psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/psf_srf_estimation/2026-04-23_13-30-59/best_psf_model_ssim.pth
@@ -22,7 +22,7 @@ optimizer:
   name: adam
   learning_rate: 1e-3
 training:
-  num_epochs: 400
+  num_epochs: 100
   batch_size: 4
 scheduler:
   name: cosine_warm_restarts
@@ -32,7 +32,7 @@ scheduler:
   metric: Loss
   warmup_epochs: 20
 report:
-  report_fn: report_fusion_superresolution
+  report_fn: report_fusion_superresolution_plotless
   enabled: True
   interval_epoch: 10
 data:

@@ -15,6 +15,8 @@ from cubert_pansharp.preprocessing.hsi import hsi_to_rgb, default_srf
 def build_report_function(report_fn_name: str) -> Callable:
     if report_fn_name == "report_fusion_superresolution":
         return report_fusion_superresolution
+    elif report_fn_name == "report_fusion_superresolution_plotless":
+        return report_fusion_superresolution_plotless
     else:
         raise ValueError(f"Report function {report_fn_name} not recognized/supported.")
 
@@ -27,7 +29,7 @@ def report_fusion_superresolution_plotless(
     model.eval()
 
     if epoch is not None:
-        save_folder = save_folder / f"epoch_{epoch:04d}.txt"
+        save_folder = save_folder / f"epoch_{epoch:04d}"
     save_folder.mkdir(parents=True, exist_ok=True)
 
     batch = next(iter(val_dataset))
@@ -53,11 +55,18 @@ def report_fusion_superresolution_plotless(
     srf = default_srf(input_hsi.shape[-1])
 
     for i in range(input_hsi.shape[0]):
-        imsave(save_folder / f"input_hsi_{i}.tif", hsi_to_rgb(input_hsi[i], srf))
-        imsave(save_folder / f"input_msi_{i}.tif", input_msi[i])
-        imsave(save_folder / f"output_{i}.tif", hsi_to_rgb(output[i], srf))
+        input_hsi_rgb = (hsi_to_rgb(input_hsi[i], srf) * 255).astype("uint8")
+        input_msi_rgb = (input_msi[i].squeeze() * 255).astype("uint8")
+        output_rgb = (hsi_to_rgb(output[i], srf) * 255).astype("uint8")
         if target is not None:
-            imsave(save_folder / f"target_{i}.tif", hsi_to_rgb(target[i], srf))
+            target_rgb = (hsi_to_rgb(target[i], srf) * 255).astype("uint8")
+        
+        imsave(save_folder / f"input_hsi_{i}.png", input_hsi_rgb)
+        imsave(save_folder / f"input_msi_{i}.png", input_msi_rgb)
+        imsave(save_folder / f"output_{i}.png", output_rgb)
+        
+        if target is not None:
+            imsave(save_folder / f"target_{i}.png", target_rgb)
 
 
 

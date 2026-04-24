@@ -588,13 +588,24 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         if not self.training and targets is not None:
             if self.val_dataset_statistics is None:
                 raise RuntimeError("Validation dataset statistics weren't computed.")
+            if targets is None:
+                logger.warning(
+                    "No ground truth target provided for validation, we compute the metrics by "
+                    "comparing the outputs spatially degraded by the PSF model to the input HSI. "
+                    "The obtained metrics may not be representative of the actual performance of "
+                    "the model, since the degradation may not be perfect."
+                )
             metrics = compute_metrics_torch(
-                outputs,
-                targets,
+                outputs if targets is not None else obtained_hsi,
+                targets if targets is not None else input_hsi,
                 upsampling_ratio=self.upsample_steps**2,
                 max_value=self.val_dataset_statistics["max"],
                 min_value=self.val_dataset_statistics["min"],
             )
             loss_dict.update(metrics)
-
+        elif not self.training and targets is None:
+            if self.val_dataset_statistics is None:
+                raise RuntimeError("Validation dataset statistics weren't computed.")
+            # We compute the validation metrics by comparing the degrated output to the input hsi, since we don't have a ground truth target.
+            
         return loss, loss_dict

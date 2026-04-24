@@ -32,7 +32,7 @@ scheduler:
   metric: SSIM
   warmup_epochs: 20
 report:
-  report_fn: report_fusion_superresolution_plotless
+  report_fn: report_fusion_superresolution
   enabled: True
   interval_epoch: 10
 data:
