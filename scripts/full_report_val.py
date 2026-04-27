@@ -23,6 +23,8 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
+    args.output_path.mkdir(parents=True, exist_ok=True)
+
     device = load_device()
 
     model = RCAMUnsupervisedFusionNetwork.load(args.model_path).to(device)
@@ -53,6 +55,9 @@ if __name__ == "__main__":
         input_hsi = input_hsi.squeeze(0).cpu().numpy().transpose(1, 2, 0)  # Convert to HWC format for visualization
         input_msi = input_msi.squeeze(0, 1).cpu().numpy()
         output = output.squeeze(0).cpu().numpy().transpose(1, 2, 0)  # Convert to HWC format for visualization
+
+        # Clamp values to [0, 1] for visualization
+        output = np.clip(output, 0, 1)
 
         # Save or process the output as needed for the report generation
         results = np.zeros((800, 800 * 3, 3), dtype=np.uint8)  # Placeholder for results, adjust shape as needed

@@ -14,8 +14,8 @@ model:
   n_dense: 4
   n_rcam: 4
   part_loss_alpha: 0.5
-  srf_model_path: /home/CubertPansharpening/outputs/best_srf_model_psnr.pth
-  psf_model_path: /home/CubertPansharpening/outputs/best_psf_model_ssim.pth
+  srf_model_path: /home/CubertPansharpening/outputs/psf_srf_estimation/2026-04-27_14-21-14/best_srf_model_psnr.pth
+  psf_model_path: /home/CubertPansharpening/outputs/psf_srf_estimation/2026-04-27_14-21-14/best_psf_model_ssim.pth
   freeze_srf: False
   freeze_psf: False
 optimizer:
@@ -26,12 +26,12 @@ training:
   batch_size: 4
   save_interval: 1
 scheduler:
-  name: cosine_warm_restarts
+  name: linear_warmup
   final_lr: 1e-4
   patiance: 30
   factor: 0.5
   metric: Loss
-  warmup_epochs: 20
+  warmup_epochs: 30
 report:
   report_fn: report_fusion_superresolution_plotless
   enabled: True
@@ -49,7 +49,7 @@ data:
   sensor_names:
     - hyperspectral_image
   augmentation:
-  gpu_id: 0
+  gpu_id: 1
 wandb:
   enable: True
   project: cubert_pansharp

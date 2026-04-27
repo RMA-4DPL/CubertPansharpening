@@ -28,7 +28,7 @@ logger = get_logger()
 
 if __name__ == "__main__":
 
-    data_dir = Path.home() / "ssd/UniBwM/cubert_scenario_30m/data_progressive_800/"
+    data_dir = Path("/home/cubert_scenario_30m/data_progressive_400_x2/")
     output_dir = (
         Path(__file__).resolve().parents[1]
         / "outputs"
@@ -46,7 +46,7 @@ if __name__ == "__main__":
     FINAL_LR = 1e-4
     T_0 = N_EPOCHS // 8
 
-    device = load_device()
+    device = torch.device("cuda:0")
 
     train_loader = get_dataloader(
         root_dir=data_dir,
