@@ -44,6 +44,7 @@ class SuperResolutionModel(ABC, nn.Module):
     def build_model(cfg: DictConfig) -> "SuperResolutionModel":
         from cubert_pansharp.models.fusion import RCAMFusionNetwork, RCAMUnsupervisedFusionNetwork
         from cubert_pansharp.models.mossfuse import MossFuse
+        from cubert_pansharp.models.dmzs import DMZS
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -89,6 +90,19 @@ class SuperResolutionModel(ABC, nn.Module):
                 dim=model_cfg.dim,
                 num_blocks=model_cfg.num_blocks,
                 scale=model_cfg.scale,
+                srf_model_path=Path(model_cfg.srf_model_path) if hasattr(model_cfg, "srf_model_path") else None,
+                psf_model_path=Path(model_cfg.psf_model_path) if hasattr(model_cfg, "psf_model_path") else None,
+                psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
+            )
+        elif model_cfg.name.lower() == "dmzs":
+            model = DMZS(
+                hsi_bands=model_cfg.hsi_bands,
+                msi_bands=model_cfg.msi_bands,
+                scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
+                hidden_channels=model_cfg.hidden_channels if hasattr(model_cfg, "hidden_channels") else 64,
+                num_fusion_blocks=model_cfg.num_fusion_blocks if hasattr(model_cfg, "num_fusion_blocks") else 4,
+                num_guidance_steps=model_cfg.num_guidance_steps if hasattr(model_cfg, "num_guidance_steps") else 2,
+                guide_channels=model_cfg.guide_channels if hasattr(model_cfg, "guide_channels") else 3,
             )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")

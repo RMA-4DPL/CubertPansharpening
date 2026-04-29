@@ -2,6 +2,7 @@
 
 import numbers
 from collections import defaultdict
+from pathlib import Path
 from typing import override
 
 from einops import rearrange
@@ -13,6 +14,7 @@ from timm.models.layers import DropPath, to_2tuple
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
 from cubert_pansharp.models.metrics import compute_metrics_torch
 
 
@@ -987,7 +989,10 @@ class MossFuse(SuperResolutionModel):
             msi_bands: int,
             dim: int = 48,
             num_blocks: int =1,
-            scale: int = 2
+            scale: int = 2,
+            srf_model_path: Path | None = None,
+            psf_model_path: Path | None = None,
+            psf_kernel_size: int = 7,
         ):
         super(MossFuse, self).__init__()
         self.scale = scale
@@ -995,16 +1000,18 @@ class MossFuse(SuperResolutionModel):
         self.encoder_hsi = Encoder_HSI(inp_channels=hsi_bands, dim=dim, num_blocks=num_blocks)   # LR-HSI Encoder
         self.decoder_msi = Decoder_MSI(out_channels=msi_bands, dim=dim, num_blocks=num_blocks)   # HR-MSI Decoder (self-supervised)
         self.decoder_hsi = Decoder_HSI(out_channels=hsi_bands, dim=dim, num_blocks=num_blocks)   # LR-HSI Encoder (self-supervised)
-        self.blind = BlindNet(
-            hs_bands=hsi_bands,
-            ms_bands=msi_bands,
-            ker_size=scale-1,
-            ratio=scale
-        )    # Degradation Estimatation Net
+        if srf_model_path is not None:
+            self.srf_model = SRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
+        else:
+            self.srf_model = SRFModel(n_bands=hsi_bands)
+
+        if psf_model_path is not None:
+            self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
+        else:
+            self.psf_model = AnisotropicPSFKernel(kernel_size=psf_kernel_size)
+
         self.decoder_lr = Decoder_LR(out_channels=msi_bands, dim=dim, num_blocks=num_blocks)     # LR-MSI Encoder (self-supervised)
         self.decoder_hr = Decoder_HR(out_channels=hsi_bands, dim=dim, num_blocks=num_blocks)     # HR-HSI Encoder (fusion result)
-        self.spatial_down = BlurDown(ratio=scale)
-        self.spectral_down = SRF_Down()
 
     def _compute_val_statistics(self, dataloader: torch.utils.data.DataLoader):
         if self._val_dataset_statistics is not None:
@@ -1211,7 +1218,10 @@ class MossFuse(SuperResolutionModel):
         HSI_E = self.encoder_hsi(HSI_)
 
         # Degradation estimation
-        lr_msi_fhsi, lr_msi_fmsi, srf, psf = self.blind(hsi, msi)
+        lr_msi_fhsi = self.srf_model(hsi)
+        lr_msi_fmsi = self.psf_model(msi, target_size=hsi.shape[2:])
+        srf = self.srf_model.get_srf_weights().view(1, -1, 1, 1)
+        psf = self.psf_model.get_kernel()
 
         # Self-supervised constraint
         _, MSI_D = self.decoder_msi(MSI_E[0], MSI_E[1])
@@ -1225,8 +1235,8 @@ class MossFuse(SuperResolutionModel):
         HR_HSI = self.decoder_hr(MSI_E[0], HSI_E[0], MSI_E[1], HSI_E[1])
 
         # Obtaining the degraded versions of the inputs for self-supervised constraint
-        msi_fhsi = self.spectral_down(HR_HSI, srf)
-        hsi_fhsi = self.spatial_down(HR_HSI, psf)
+        msi_fhsi = self.srf_model(HR_HSI)
+        hsi_fhsi = self.psf_model(HR_HSI, target_size=hsi.shape[2:])
 
         return (
             MSI_E[0],
