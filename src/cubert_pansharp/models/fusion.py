@@ -161,13 +161,17 @@ class FusionSubnet(nn.Module):
         self.db_networks = nn.Sequential(*db_networks)
 
         if self.upsample > 1:
-            self.upsample_layer = nn.ConvTranspose2d(
-                in_channels=out_channels,
-                out_channels=out_channels,
-                kernel_size=self.upsample * 2,
-                stride=self.upsample,
-                padding=self.upsample // 2,
-                output_padding=0,
+            # self.upsample_layer = nn.ConvTranspose2d(
+            #     in_channels=out_channels,
+            #     out_channels=out_channels,
+            #     kernel_size=self.upsample * 2,
+            #     stride=self.upsample,
+            #     padding=self.upsample // 2,
+            #     output_padding=0,
+            # )
+            self.upsample_layer = nn.Sequential(
+                nn.Upsample(scale_factor=upsample, mode='bilinear', align_corners=False),
+                nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=True),
             )
 
     def forward(self, X: torch.Tensor) -> torch.Tensor:

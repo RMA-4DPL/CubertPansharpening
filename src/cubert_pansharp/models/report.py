@@ -42,8 +42,7 @@ def report_fusion_superresolution_plotless(
     input_hsi = input_hsi.to(model._device)
     input_msi = input_msi.to(model._device)
 
-    with torch.no_grad():
-        output, _ = model(input_hsi, input_msi)
+    output = model.inference(input_hsi, input_msi)
     
     input_hsi = input_hsi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
     input_msi = input_msi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
@@ -92,8 +91,7 @@ def report_fusion_superresolution(
     input_hsi = input_hsi.to(model._device)
     input_msi = input_msi.to(model._device)
 
-    with torch.no_grad():
-        output, _ = model(input_hsi, input_msi)
+    output = model.inference(input_hsi, input_msi)
 
     input_hsi = input_hsi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
     input_msi = input_msi.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]

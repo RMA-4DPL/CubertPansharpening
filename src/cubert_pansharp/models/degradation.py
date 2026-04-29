@@ -5,6 +5,23 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+def _decimate_with_fixed_phase(x: torch.Tensor, target_size: tuple[int, int], phase: int = 0) -> torch.Tensor:
+    h_t, w_t = target_size
+    h, w = x.shape[-2], x.shape[-1]
+
+    if h % h_t == 0 and w % w_t == 0:
+        sy = h // h_t
+        sx = w // w_t
+        if sy == sx:
+            s = sy
+            # fixed-grid sampling (phase 0 or s//2; keep same everywhere)
+            y0 = max(0, min(phase, s - 1))
+            out = x[:, :, y0::s, y0::s]
+            return out[:, :, :h_t, :w_t]
+
+    # fallback when ratio is not integer
+    return F.interpolate(x, size=target_size, mode="area")
+
 class AnisotropicPSFKernel(nn.Module):
     def __init__(self, kernel_size: int = 7):
         super(AnisotropicPSFKernel, self).__init__()
@@ -74,12 +91,13 @@ class AnisotropicPSFKernel(nn.Module):
         blurred = F.conv2d(x, kernel, padding=padding, groups=x.shape[1])
 
         # 2. Downsample (Bicubic decimation)
-        downsampled = F.interpolate(
-            blurred, 
-            size=target_size, 
-            mode='bicubic', 
-            align_corners=False
-        )
+        # downsampled = F.interpolate(
+        #     blurred, 
+        #     size=target_size, 
+        #     mode='bicubic', 
+        #     align_corners=False
+        # )
+        downsampled = _decimate_with_fixed_phase(blurred, target_size=target_size, phase=0)
 
         return downsampled
 
@@ -126,12 +144,13 @@ class PSFModel(nn.Module):
         
         # 3. Downsample (Bicubic sampling)
         # This matches the sensor decimation process
-        downsampled = F.interpolate(
-            blurred, 
-            size=target_size, 
-            mode='bicubic', 
-            align_corners=False
-        )
+        # downsampled = F.interpolate(
+        #     blurred, 
+        #     size=target_size, 
+        #     mode='bicubic', 
+        #     align_corners=False
+        # )
+        downsampled = _decimate_with_fixed_phase(blurred, target_size=target_size, phase=0)
         
         return downsampled
 

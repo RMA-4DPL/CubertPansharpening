@@ -31,9 +31,19 @@ class SuperResolutionModel(ABC, nn.Module):
     def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> tuple[float, dict]:
         pass
 
+    def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None) -> torch.Tensor:
+        self.eval()
+        with torch.no_grad():
+            hsi = hsi.to(self._device)
+            if msi is not None:
+                msi = msi.to(self._device)
+            output = self.forward(hsi, msi)
+        return output
+
     @staticmethod
     def build_model(cfg: DictConfig) -> "SuperResolutionModel":
         from cubert_pansharp.models.fusion import RCAMFusionNetwork, RCAMUnsupervisedFusionNetwork
+        from cubert_pansharp.models.mossfuse import MossFuse
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -71,6 +81,14 @@ class SuperResolutionModel(ABC, nn.Module):
                 part_loss_alpha=model_cfg.part_loss_alpha,
                 freeze_srf=model_cfg.freeze_srf,
                 freeze_psf=model_cfg.freeze_psf,
+            )
+        elif model_cfg.name.lower() == "mossfuse":
+            model = MossFuse(
+                hsi_bands=model_cfg.hsi_bands,
+                msi_bands=model_cfg.msi_bands,
+                dim=model_cfg.dim,
+                num_blocks=model_cfg.num_blocks,
+                scale=model_cfg.scale,
             )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
