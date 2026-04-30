@@ -1,0 +1,45 @@
+model:
+  name: dmzs
+  main_loss: mse
+  hsi_bands: 164
+  msi_bands: 1
+  scale: 4
+  hidden_channels: 128
+optimizer:
+  name: adam
+  learning_rate: 1e-3
+training:
+  num_epochs: 200
+  batch_size: 8
+  save_interval: 10
+scheduler:
+  name: linear_warmup
+  final_lr: 1e-4
+  patiance: 30
+  factor: 0.5
+  metric: PSNR
+  warmup_epochs: 20
+report:
+  report_fn: report_fusion_superresolution
+  enabled: True
+  interval_epoch: 10
+data:
+  root_path: /home/cubert_scenario_30m/data_progressive_400_x4/
+  train_splits: /home/cubert_scenario_30m/train_splits.txt
+  val_splits: /home/cubert_scenario_30m/val_splits.txt
+  tile_size: [100, 100]
+  num_workers: 8
+  shuffle_train: True
+  seed: 2049
+  transform:
+    normalize: True
+  augmentation:
+  gpu_id: 0
+wandb:
+  enable: True
+  project: cubert_pansharp
+  name: dmzs_guide_training
+  save_visual_reports: True
+  save_final_model: True
+hydra:
+  verbose: DEBUG
