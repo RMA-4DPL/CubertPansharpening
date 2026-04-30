@@ -1,4 +1,5 @@
 from collections import defaultdict
+from pathlib import Path
 
 import torch
 import torch.nn as nn
@@ -7,8 +8,9 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch
+from cubert_pansharp.models.metrics import compute_metrics_torch
 from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
+from cubert_pansharp.models.unet import UNet
 
 
 class _SimpleCNN(nn.Module):
@@ -73,7 +75,7 @@ class _SimpleCNN(nn.Module):
         return x3 + x_up
 
 
-class DMZS(SuperResolutionModel):
+class DMZSGuidance(SuperResolutionModel):
     """Minimal DM-ZS wrapper implementing the simple CNN training step.
 
     Purpose: provide a `SuperResolutionModel`-compatible model that wraps the
@@ -204,3 +206,131 @@ class DMZS(SuperResolutionModel):
             epoch_stats[key] = val / len(dataloader)
 
         return epoch_stats["Val/Loss"], epoch_stats
+
+
+class DMZS(SuperResolutionModel):
+    
+    def __init__(
+        self,
+        hsi_bands: int,
+        msi_bands: int,
+        scale: int,
+        rank: int,
+        guidance_network_path: Path,
+        in_channel: int,
+        out_channel: int,
+        norm_groups: int,
+        inner_channel: int,
+        channel_mults: list[int],
+        attn_res: list[int],
+        res_blocks: int,
+        dropout: float,
+        image_size: int,
+        psf_path: Path | None = None,
+        psf_kernel_size: int = 7,
+        srf_path: Path | None = None,
+    ):
+        from cubert_pansharp.models.gaussian_diffusion import GaussianDiffusion, make_beta_schedule
+        super(DMZS, self).__init__()
+        
+        self.hsi_bands = hsi_bands
+        self.msi_bands = msi_bands
+        self.scale = scale
+        self.rank = rank
+
+        assert guidance_network_path.exists(), f"Provided  guidance network path {guidance_network_path.as_posix()} does not exist."
+        self.guidance_network = SuperResolutionModel.load_model(guidance_network_path)
+
+        self.model_diff = UNet(
+            in_channel=in_channel,
+            out_channel=out_channel,
+            norm_groups=norm_groups,
+            inner_channel=inner_channel,
+            channel_mults=channel_mults,
+            attn_res=attn_res,
+            res_blocks=res_blocks,
+            dropout=dropout,
+            image_size=image_size,
+        )
+
+        betas = make_beta_schedule(
+            schedule="linear",
+            n_timestep=1000,
+            linear_start=1e-6,
+            linear_end=1e-2,
+        )
+
+        self.diffusion = GaussianDiffusion(
+            betas=betas,
+            accsteps=1000
+        )
+
+        if psf_path is not None:
+            self.psf = AnisotropicPSFKernel.from_weights(psf_path)
+        else:
+            self.psf = AnisotropicPSFKernel(kernel_size=psf_kernel_size)
+        if srf_path is not None:
+            self.srf = SRFModel.from_weights(srf_path)
+        else:
+            self.srf = SRFModel(164)
+
+        # Freeze the psf/srf
+        for param in self.psf.parameters():
+            param.requires_grad = False
+        for param in self.srf.parameters():
+            param.requires_grad = False
+
+        
+        input_channels = 64 * 64
+        self.spe_net = nn.Sequential(
+            nn.Linear(input_channels, 64*4),
+            nn.Sigmoid(),
+            nn.Linear(64*4, 64),
+            nn.Sigmoid(),
+            nn.Linear(64, self.rank),
+            nn.Sigmoid(),
+            nn.Linear(self.rank, self.rank),
+        )
+
+        in_ch = 3
+        self.ae_model = nn.Sequential(
+            nn.Conv2d(in_ch, 64, 3, padding=1),
+            nn.LeakyReLU(0.2),
+            nn.Conv2d(64, self.rank, 3, padding=1),
+        )
+
+        self.diffusion_param = {
+            "scale": 4,
+            "k_s": 5,
+            "PH": self.srf.get_srf_weights(),
+            "kernel": self.psf.get_kernel(),
+        }
+
+        params = list(self.spe_net.parameters()) + list(self.ae_model.parameters())
+
+    def forward(self, hsi: torch.Tensor, msi: torch.Tensor):
+        sample, _, _ = self.diffusion.sample_loop(
+            model=self.model_diff,
+            AE=self.ae_model,
+            AE2=self.spe_net,
+            AE_guide=self.guidance_network,
+            label=False,
+            shape=(hsi.shape[0], hsi.shape[1], hsi.shape[2]*self.scale, hsi.shape[3]*self.scale),
+            Rr=self.rank,
+            noise=None,
+            clip_denoised=True,
+            model_condition={"LRHS": hsi},
+            param=self.diffusion_param,
+            save_root=None,
+            sample_method="ddpm",
+            res=None
+        )
+
+    def loss(self, outputs: torch.Tensor, inputs: torch.Tensor, epoch: int = 0, **kwargs):
+        pass
+
+    def train_epoch(self, optimizer: torch.optim.Optimizer, dataloader: DataLoader, epoch: int = 0) -> dict:
+        pass
+
+    def validate(self, dataloader: DataLoader, epoch: int = 0) -> tuple[float, dict]:
+        pass

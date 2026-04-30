@@ -44,7 +44,7 @@ class SuperResolutionModel(ABC, nn.Module):
     def build_model(cfg: DictConfig) -> "SuperResolutionModel":
         from cubert_pansharp.models.fusion import RCAMFusionNetwork, RCAMUnsupervisedFusionNetwork
         from cubert_pansharp.models.mossfuse import MossFuse
-        from cubert_pansharp.models.dmzs import DMZS
+        from cubert_pansharp.models.dmzs import DMZSGuidance
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -94,8 +94,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 psf_model_path=Path(model_cfg.psf_model_path) if hasattr(model_cfg, "psf_model_path") else None,
                 psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
             )
-        elif model_cfg.name.lower() == "dmzs":
-            model = DMZS(
+        elif model_cfg.name.lower() == "dmzs_guidance":
+            model = DMZSGuidance(
                 hsi_bands=model_cfg.hsi_bands,
                 msi_bands=model_cfg.msi_bands,
                 scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
@@ -106,7 +106,7 @@ class SuperResolutionModel(ABC, nn.Module):
             )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
-        
+
         model.model_cfg = model_cfg
         return model
 
