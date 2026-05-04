@@ -8,9 +8,11 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.models.metrics import compute_metrics_torch
+from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch
 from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
+from cubert_pansharp.logging import get_logger
 
+logger = get_logger()
 
 class _SimpleCNN(nn.Module):
     """Lightweight port of the CNN from the DM-ZS reference.
@@ -61,7 +63,7 @@ class _SimpleCNN(nn.Module):
 
     def _upsample_transpose(self, coeff: torch.Tensor, inputs: torch.Tensor):
         # conv_transpose2d groups over channels to perform per-channel kernel
-        return F.conv_transpose2d(inputs, coeff.to(inputs.device), bias=None, stride=4, padding=21, output_padding=1, groups=inputs.shape[1])
+        return F.conv_transpose2d(inputs, coeff.to(inputs.device), bias=None, stride=2, padding=22, output_padding=1, groups=inputs.shape[1])
 
     def forward(self, x: torch.Tensor, y: torch.Tensor):
         # x: low-res HSI (C=a,H,W) ; y: HR MSI (C=b,H*scale,W*scale)
@@ -110,32 +112,43 @@ class DMZSGuidance(SuperResolutionModel):
 
     def loss(self, outputs: torch.Tensor, inputs: torch.Tensor, epoch: int = 0, **kwargs):
         # inputs here is the LR-HSI; target should be provided via kwargs['hr_hsi']
-        target = kwargs.get("hr_hsi")
+        targets = kwargs.get("hr_hsi")
         msi = kwargs.get("hr_msi")
         
         loss_dict = {}
 
-        msi_from_output = self.srf(outputs)
-        lr_hsi_from_output = self.psf(outputs, target_size=inputs.shape[2:])
+        obtained_msi = self.srf(outputs)
+        obtained_hsi = self.psf(outputs, target_size=inputs.shape[2:])
 
-        msi_loss = F.l1_loss(msi_from_output, msi, reduction="mean")
-        hsi_loss = F.l1_loss(lr_hsi_from_output, inputs, reduction="mean")
-        target_loss = F.l1_loss(outputs, target, reduction="mean")
+        msi_loss = F.l1_loss(obtained_msi, msi, reduction="mean")
+        hsi_loss = F.l1_loss(obtained_hsi, inputs, reduction="mean")
+        # target_loss = F.l1_loss(outputs, targets, reduction="mean")
+
+        sam_loss = compute_sam_torch(obtained_hsi, inputs)
 
         loss_dict["MSI Loss"] = msi_loss.item()
         loss_dict["HSI Loss"] = hsi_loss.item()
-        loss_dict["Target Loss"] = target_loss.item()
+        loss_dict["SAM Loss"] = sam_loss.item()
+        # loss_dict["Target Loss"] = target_loss.item()
 
-        loss = target_loss + (0.1 * hsi_loss) + msi_loss
+        # loss = target_loss + (0.1 * hsi_loss) + msi_loss
+        loss = hsi_loss + msi_loss + (0.1 * sam_loss)
 
         loss_dict["Loss"] = loss.item()
 
         if not self.training:
             if self._val_dataset_statistics is None:
                 raise RuntimeError("Validation dataset statistics weren't computed.")
+            if targets is None:
+                logger.warning(
+                    "No ground truth target provided for validation, we compute the metrics by "
+                    "comparing the outputs spatially degraded by the PSF model to the input HSI. "
+                    "The obtained metrics may not be representative of the actual performance of "
+                    "the model, since the degradation may not be perfect."
+                )
             metrics = compute_metrics_torch(
-                outputs,
-                target,
+                outputs if targets is not None else obtained_hsi,
+                targets if targets is not None else inputs,
                 upsampling_ratio=self.scale,
                 max_value=self._val_dataset_statistics["max"],
                 min_value=self._val_dataset_statistics["min"],
@@ -165,7 +178,11 @@ class DMZSGuidance(SuperResolutionModel):
         for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training on epoch {epoch + 1}"):
             input_hsi = batch["lr_hsi"].to(self._device)
             input_msi = batch["hr_msi"].to(self._device)
-            target = batch["hr_hsi"].to(self._device)
+            
+            if "hr_hsi" in batch:
+                target = batch.get("hr_hsi", input_hsi).to(self._device)
+            else:
+                target = None
 
             optimizer.zero_grad()
             
@@ -193,7 +210,11 @@ class DMZSGuidance(SuperResolutionModel):
             for batch in tqdm(dataloader, total=len(dataloader), desc=f"Validating on epoch {epoch + 1}"):
                 input_hsi = batch["lr_hsi"].to(self._device)
                 input_msi = batch["hr_msi"].to(self._device)
-                target = batch.get("hr_hsi", input_hsi).to(self._device)
+
+                if "hr_hsi" in batch:
+                    target = batch.get("hr_hsi", input_hsi).to(self._device)
+                else:
+                    target = None
 
                 outputs = self.forward(input_hsi, input_msi)
                 _, loss_dict = self.loss(outputs, input_hsi, epoch=epoch, hr_hsi=target, hr_msi=input_msi)

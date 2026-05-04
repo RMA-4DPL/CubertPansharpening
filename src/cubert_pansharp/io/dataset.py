@@ -56,15 +56,19 @@ class SuperResolutionDataset(Dataset):
         input_msi = torch.from_numpy(data["msi"]).squeeze().unsqueeze(-1).permute(2, 0, 1)  # Convert to [C, H, W]
 
         n_bands = input_hsi.shape[0]
-        psf = torch.from_numpy(data["psf"]).unsqueeze(0).repeat(n_bands, 1, 1).float()  # Convert to [C, K, K]
-        srf = torch.from_numpy(data["F"]).float()  # [1, num_bands]
 
         batch = {
             "lr_hsi": input_hsi,
             "hr_msi": input_msi,
-            "psf": psf,
-            "srf": srf,
         }
+
+        if "psf" in data.keys():
+            psf = torch.from_numpy(data["psf"]).unsqueeze(0).repeat(n_bands, 1, 1).float()  # Convert to [C, K, K]
+            batch["psf"] = psf
+
+        if "srf" in data.keys():
+            srf = torch.from_numpy(data["srf"]).float()  # Convert to [1, num_bands]
+            batch["srf"] = srf          
 
         if "gt" in data.keys():
             gt = torch.from_numpy(data["gt"]).permute(2, 0, 1)  # Convert to [C, H, W]

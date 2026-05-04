@@ -18,7 +18,7 @@ from cubert_pansharp.models.train import train_superresolution
 
 logger = get_logger()
 
-@hydra.main(version_base=None, config_path="../config/", config_name="super_resolution_cubert")
+@hydra.main(version_base=None, config_path="../config/", config_name="default_super_resolution")
 def main(cfg: DictConfig):
     mp.set_start_method("spawn", force=True)
 

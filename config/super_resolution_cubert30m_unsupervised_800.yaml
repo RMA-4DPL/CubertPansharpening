@@ -1,6 +1,6 @@
 model:
   name: rcam_fusion_unsupervised
-  main_loss: mse
+  main_loss: l1
   in_channels: 164
   out_features: 512
   hsi_bands: 164

@@ -37,7 +37,7 @@ class SuperResolutionModel(ABC, nn.Module):
             hsi = hsi.to(self._device)
             if msi is not None:
                 msi = msi.to(self._device)
-            output = self.forward(hsi, msi)
+            output, _ = self.forward(hsi, msi)
         return output
 
     @staticmethod
