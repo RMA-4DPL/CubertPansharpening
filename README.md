@@ -4,9 +4,9 @@ Repository for the super-resolution of the Cubert X20 camera. This repository co
 
 ## How to use it
 
-A docker environment was defined and a few scripts were put into disposition to easily preprocess, train and perform full inference over a dataset.
+A docker environment is defined and a few scripts were put into disposition to easily preprocess, train and perform full inference over a dataset.
 
-While a model can technically be reused for different datasets, its generalization for different environments cannot be guaranteed. It is therefore recommended to retrain a new model for every different dataset/environment. About at least ~100 images are necessary for a decent training.
+While a model can technically be reused for different datasets, its generalization over different environments and conditions cannot be guaranteed. It is therefore recommended to retrain a new model for every different dataset/environment. About at least ~100 images are necessary for decent training.
 
 ### Run the docker environment
 
@@ -63,7 +63,7 @@ Once the parameters are estimated, the super-resolution model can be trained. Th
 
 If memory issues occur, the batch size `training.batch_size` field can be tuned.
 
-By default, weight and biases reporting is enabled, but can be turned off wuth the `wandb.enable` field.
+By default, weight and biases reporting is enabled, but can be turned off with the `wandb.enable` field.
 
 ```bash
 python3 scripts/train_super_resolution.py --config-name default_super_resolution

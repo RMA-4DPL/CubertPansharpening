@@ -37,9 +37,9 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /home/cubert_scenario_30m/data_progressive_800/
-  train_splits: /home/cubert_scenario_30m/train_splits.txt
-  val_splits: /home/cubert_scenario_30m/val_splits.txt
+  root_path: /home/cubert_scenario_30m_2/data/
+  train_splits: /home/cubert_scenario_30m_2/data/train_splits.txt
+  val_splits: /home/cubert_scenario_30m_2/data/val_splits.txt
   tile_size: [410, 410]
   num_workers: 8
   shuffle_train: True
@@ -53,7 +53,7 @@ data:
 wandb:
   enable: True
   project: cubert_pansharp
-  name: rcam_fusion_unsupervised_superresolution_cubert30m
+  name: rcam_fusion_unsupervised_superresolution_cubert30m_2
   save_visual_reports: True
   save_final_model: True
 hydra:

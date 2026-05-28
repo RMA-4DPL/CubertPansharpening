@@ -1,0 +1,1 @@
+from cubert_pansharp.models import SuperResolutionModel
