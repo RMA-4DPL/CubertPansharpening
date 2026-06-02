@@ -14,8 +14,8 @@ model:
   n_dense: 4
   n_rcam: 4
   part_loss_alpha: 0.5
-  srf_model_path: /home/CubertPansharpening/outputs/psf_srf_estimation/2026-04-27_14-21-14/best_srf_model_psnr.pth
-  psf_model_path: /home/CubertPansharpening/outputs/psf_srf_estimation/2026-04-27_14-21-14/best_psf_model_ssim.pth
+  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_srf_model_psnr.pth
+  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_psf_model_ssim.pth
   freeze_srf: False
   freeze_psf: False
 optimizer:
@@ -23,7 +23,7 @@ optimizer:
   learning_rate: 1e-3
 training:
   num_epochs: 100
-  batch_size: 4
+  batch_size: 2
   save_interval: 1
 scheduler:
   name: linear_warmup
@@ -37,15 +37,16 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /home/cubert_scenario_30m/data_progressive_800/
-  train_splits: /home/cubert_scenario_30m/train_splits.txt
-  val_splits: /home/cubert_scenario_30m/val_splits.txt
+  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
   tile_size: [410, 410]
   num_workers: 8
   shuffle_train: True
   seed: 2049
   transform:
     normalize: True
+  keep_in_memory: False
   sensor_names:
     - hyperspectral_image
   augmentation:

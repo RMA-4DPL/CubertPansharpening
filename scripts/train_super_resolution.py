@@ -52,6 +52,7 @@ def main(cfg: DictConfig):
         cfg.data.transform,
         cfg.data.augmentation,
         cfg.data.train_splits,
+        cfg.data.keep_in_memory,
         cfg.data.shuffle_train,
         cfg.data.num_workers,
     )
@@ -62,6 +63,7 @@ def main(cfg: DictConfig):
         cfg.data.transform,
         None,
         cfg.data.val_splits,
+        cfg.data.keep_in_memory,
         False,
         cfg.data.num_workers,
     )

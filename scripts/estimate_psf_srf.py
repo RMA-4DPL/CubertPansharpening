@@ -50,7 +50,8 @@ if __name__ == "__main__":
         batch_size=BATCH_SIZE,
         device=device,
         shuffle=True,
-        num_workers=4
+        num_workers=4,
+        keep_in_memory=True
     )
 
     if USE_WANDB:

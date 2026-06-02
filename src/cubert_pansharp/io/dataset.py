@@ -6,15 +6,24 @@ from torchvision.transforms import v2 as transforms
 from torch.utils.data import Dataset, DataLoader
 from scipy.io import loadmat
 from omegaconf import DictConfig
+from tqdm import tqdm
 
 from cubert_pansharp.logging import get_logger
 
 logger = get_logger()
 
 class SuperResolutionDataset(Dataset):
-    def __init__(self, root_dir: Path, device: torch.device, transform: Optional[transforms.Compose] = None, selected_files: Optional[list[str] | Path] = None):
+    def __init__(
+        self,
+        root_dir: Path,
+        device: torch.device,
+        transform: Optional[transforms.Compose] = None,
+        selected_files: Optional[list[str] | Path] = None,
+        keep_in_memory: bool = False,
+    ):
         self.transform = transform
         self.device = device
+        self.keep_in_memory = keep_in_memory
 
         self.selected_files = None
         if selected_files is not None:
@@ -35,6 +44,11 @@ class SuperResolutionDataset(Dataset):
         logger.info("Selected files: %s", self.selected_files)
         logger.info(f"Found {len(self.data_files)} total files in {self.root_dir}")
 
+        self.cached_data = None
+        if self.keep_in_memory:
+            logger.info("Loading dataset into memory")
+            self.cached_data = [self._load_item(file_path) for file_path in tqdm(self.data_files, desc="Loading dataset in-memory")]
+
     @staticmethod
     def find_files(root_dir: Path) -> list[Path]:
         found_files = []
@@ -49,7 +63,13 @@ class SuperResolutionDataset(Dataset):
         return len(self.data_files)
     
     def __getitem__(self, index):
+        if self.cached_data is not None:
+            return self.cached_data[index]
+
         file_path = self.data_files[index]
+        return self._load_item(file_path)
+
+    def _load_item(self, file_path: Path) -> dict[str, torch.Tensor]:
         data = loadmat(file_path)
 
         input_hsi = torch.from_numpy(data["hsi"]).permute(2, 0, 1)  # Convert to [C, H, W]
@@ -113,6 +133,7 @@ def get_dataloader(
     transform_cfg: Optional[DictConfig] = None,
     augmentation_cfg: Optional[DictConfig] = None,
     selected_files: Optional[list[str] | Path] = None,
+    keep_in_memory: bool = False,
     shuffle: bool = True,
     num_workers: int = 4,
 ) -> DataLoader:
@@ -127,7 +148,13 @@ def get_dataloader(
         else:
             transform = augmentation_transform
 
-    dataset = SuperResolutionDataset(root_dir, device=device, transform=transform, selected_files=selected_files)
+    dataset = SuperResolutionDataset(
+        root_dir,
+        device=device,
+        transform=transform,
+        selected_files=selected_files,
+        keep_in_memory=keep_in_memory,
+    )
 
     return DataLoader(
         dataset,
