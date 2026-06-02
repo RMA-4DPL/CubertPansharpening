@@ -567,37 +567,37 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         loss = 0
 
         obtained_msi = self.srf_model(outputs)
-        # msi_loss = F.mse_loss(obtained_msi, input_msi, reduction="mean")
-        msi_loss = F.l1_loss(obtained_msi, input_msi, reduction="mean")
+        msi_loss = F.mse_loss(obtained_msi, input_msi, reduction="mean")
+        # msi_loss = F.l1_loss(obtained_msi, input_msi, reduction="mean")
         loss_dict["Main Loss MSI"] = msi_loss.item()
         
         obtained_hsi = self.psf_model(outputs, target_size=input_hsi.shape[2:])
-        # hsi_loss = F.mse_loss(obtained_hsi, input_hsi, reduction="mean")
-        hsi_loss = F.l1_loss(obtained_hsi, input_hsi, reduction="mean")
+        hsi_loss = F.mse_loss(obtained_hsi, input_hsi, reduction="mean")
+        # hsi_loss = F.l1_loss(obtained_hsi, input_hsi, reduction="mean")
         loss_dict["Main Loss HSI"] = hsi_loss.item()
 
         sam_loss = compute_sam_torch(obtained_hsi, input_hsi)
         loss_dict["Main Loss SAM"] = sam_loss.item()
 
-        loss = msi_loss + hsi_loss + (0.1 * sam_loss)
+        loss = msi_loss + hsi_loss + (0.5 * sam_loss)
 
         for idx, (part_output, part_target) in enumerate(zip(partial_outputs, partial_targets)):
             # We compare the output to the panchromatic image
             obtained_msi = self.srf_model(part_output)
             part_input_msi = F.interpolate(input_msi, size=part_target.shape[2:], mode="nearest")
-            # msi_loss = F.mse_loss(obtained_msi, part_input_msi, reduction="mean")
-            msi_loss = F.l1_loss(obtained_msi, part_input_msi, reduction="mean")
+            msi_loss = F.mse_loss(obtained_msi, part_input_msi, reduction="mean")
+            # msi_loss = F.l1_loss(obtained_msi, part_input_msi, reduction="mean")
             loss_dict[f"Partial Loss #{idx} MSI"] = msi_loss.item()
             
             obtained_hsi = self.psf_model(part_output, target_size=part_target.shape[2:])
-            # hsi_loss = F.mse_loss(obtained_hsi, part_target, reduction="mean")
-            hsi_loss = F.l1_loss(obtained_hsi, part_target, reduction="mean")
+            hsi_loss = F.mse_loss(obtained_hsi, part_target, reduction="mean")
+            # hsi_loss = F.l1_loss(obtained_hsi, part_target, reduction="mean")
             loss_dict[f"Partial Loss #{idx} HSI"] = hsi_loss.item()
 
             sam_loss = compute_sam_torch(obtained_hsi, part_target)
             loss_dict[f"Partial Loss #{idx} SAM"] = sam_loss.item()
 
-            loss += self.part_loss_alpha * (msi_loss + hsi_loss + (0.1 * sam_loss))
+            loss += self.part_loss_alpha * (msi_loss + hsi_loss + (0.5 * sam_loss))
 
         loss_dict["Loss"] = loss.item()
 

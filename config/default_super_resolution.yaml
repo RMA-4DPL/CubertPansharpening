@@ -54,7 +54,7 @@ data:
 wandb:
   enable: True
   project: cubert_pansharp
-  name: rcam_fusion_unsupervised_superresolution_cubert30m
+  name: rcam_fusion_unsupervised_superresolution_cubert30m_2
   save_visual_reports: True
   save_final_model: True
 hydra:

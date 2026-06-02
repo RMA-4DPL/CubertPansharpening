@@ -69,21 +69,29 @@ if __name__ == "__main__":
     # Create output directory if it doesn't exist
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
-    pan_files = sorted(args.panchromatic_dir.glob("*.png"))
+    # hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
+    # pan_files = sorted(args.panchromatic_dir.glob("*.png"))
+    hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
+    pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
 
     normalization_stats = {}
     train_indices, val_indices = [], []
 
     total_images = len(hsi_files)
     num_train = int(total_images * TRAIN_SPLIT)
+    max_pan = 0
 
     for index, (hsi_path, pan_path) in tqdm(enumerate(zip(hsi_files, pan_files)), total=len(hsi_files), desc="Processing images"):
-        hyperspectral_data = loadmat(hsi_path)
+        # hyperspectral_data = loadmat(hsi_path)
+        hyperspectral_data = np.load(hsi_path)
 
-        hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
-        pan = imread(pan_path).astype(np.float32)
+        # hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
+        hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
 
+        # pan = imread(pan_path).astype(np.float32)
+        pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
+        max_pan = max(max_pan, pan.max())
+        
         # Perform normalization
         min_hsi = hsi.min()
         max_hsi = hsi.max()
@@ -112,6 +120,8 @@ if __name__ == "__main__":
         else:
             val_indices.append(index)
     
+    print(f"Max pan value across all images: {max_pan}")
+
     # Save normalization stats and train/val splits
     with open(args.output_dir / "normalization_stats.json", "w") as f:
         json.dump(normalization_stats, f, indent=4)
