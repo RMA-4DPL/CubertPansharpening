@@ -59,3 +59,5 @@ wandb:
   save_final_model: True
 hydra:
   verbose: DEBUG
+  run:
+    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d_%H-%M-%S}

@@ -13,6 +13,7 @@ from tqdm import tqdm
 
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
+from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch
 from cubert_pansharp.utils.device import load_device
 
 
@@ -178,6 +179,10 @@ if __name__ == "__main__":
     qnr_scores: list[float] = []
     d_lambda_scores: list[float] = []
     d_s_scores: list[float] = []
+    ssim_scores: list[float] = []
+    psnr_lr_scores: list[float] = []
+    psnr_pan_scores: list[float] = []
+    sam_scores: list[float] = []
 
     with args.output_txt.open("w", encoding="utf-8") as f:
         f.write("# Baseline QNR results\n")
@@ -186,7 +191,7 @@ if __name__ == "__main__":
         f.write(f"# splits_path={args.splits_path}\n")
         f.write(f"# batch_size={args.batch_size}, num_workers={args.num_workers}, window_size={args.window_size}\n")
         f.write(f"# p={args.p}, q={args.q}, alpha={args.alpha}, beta={args.beta}\n")
-        f.write("batch_idx\tqnr\td_lambda\td_s\n")
+        f.write("batch_idx\tqnr\td_lambda\td_s\tPSNR(PAN)\tPSNR(HSI)\tSSIM\tSAM\n")
 
         for batch_idx, batch in tqdm(enumerate(dataloader), total=len(dataloader), desc="Computing baseline QNR"):
             lr_hsi = batch["lr_hsi"].to(device)
@@ -205,36 +210,85 @@ if __name__ == "__main__":
                     window_size=args.window_size,
                 )
 
+                # We perfrom degradation spatially to compare spectrally
+                pred_hsi_lr = model.psf_model(pred_hsi, (lr_hsi.shape[-2], lr_hsi.shape[-1]))
+                # We compute SAM and PSNR
+                psnr_lr = compute_psnr_torch(pred_hsi_lr, lr_hsi, max_value=1.0, min_value=0.0).item()
+                sam_score = compute_sam_torch(pred_hsi_lr, lr_hsi).item()
+
+                # We perform degr adation spectral to compare spatially
+                pred_hsi_pan = model.srf_model(pred_hsi)
+                # We compute PSNR and SSIM
+                psnr_pan = compute_psnr_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
+                ssim_score = compute_ssim_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
+
             qnr_value = float(qnr.item())
             d_lambda_value = float(d_lambda.item())
             d_s_value = float(d_s.item())
-
+            psnr_lr_value = float(psnr_lr)
+            psnr_pan_value = float(psnr_pan)
+            ssim_value = float(ssim_score)
+            sam_value = float(sam_score)
+            
             qnr_scores.append(qnr_value)
             d_lambda_scores.append(d_lambda_value)
             d_s_scores.append(d_s_value)
+            psnr_lr_scores.append(psnr_lr_value)
+            psnr_pan_scores.append(psnr_pan_value)
+            ssim_scores.append(ssim_value)
+            sam_scores.append(sam_value)
 
-            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\n")
+            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\n")
 
         if qnr_scores:
             mean_qnr = sum(qnr_scores) / len(qnr_scores)
             mean_d_lambda = sum(d_lambda_scores) / len(d_lambda_scores)
             mean_d_s = sum(d_s_scores) / len(d_s_scores)
+
+            mean_psnr_lr = sum(psnr_lr_scores) / len(psnr_lr_scores)
+            mean_psnr_pan = sum(psnr_pan_scores) / len(psnr_pan_scores)
+            mean_ssim = sum(ssim_scores) / len(ssim_scores)
+            mean_sam = sum(sam_scores) / len(sam_scores)
+
             f.write("\n")
-            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\n")
+            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\n")
 
     if qnr_scores:
-        qnr_values = np.asarray(qnr_scores, dtype=float)
-        n_bins = min(16, max(8, int(np.sqrt(qnr_values.size))))
+        metric_distributions = [
+            ("QNR [-]", np.asarray(qnr_scores, dtype=float), "tab:purple"),
+            ("D_lambda [-]", np.asarray(d_lambda_scores, dtype=float), "tab:blue"),
+            ("D_S [-]", np.asarray(d_s_scores, dtype=float), "tab:orange"),
+            ("PSNR (PAN) [dB]", np.asarray(psnr_pan_scores, dtype=float), "tab:green"),
+            ("PSNR (HSI) [dB]", np.asarray(psnr_lr_scores, dtype=float), "tab:red"),
+            ("SSIM [-]", np.asarray(ssim_scores, dtype=float), "tab:brown"),
+            ("SAM [rad]", np.asarray(sam_scores, dtype=float), "tab:gray"),
+        ]
 
-        fig, ax = plt.subplots(figsize=(9, 4.5), constrained_layout=True)
-        ax.hist(qnr_values, bins=n_bins, color="tab:purple", alpha=0.75, edgecolor="black", linewidth=0.6)
-        ax.axvline(qnr_values.mean(), color="black", linestyle="--", linewidth=1.6, label=f"mean={qnr_values.mean():.4f}")
-        ax.axvline(np.median(qnr_values), color="gray", linestyle=":", linewidth=1.6, label=f"median={np.median(qnr_values):.4f}")
-        ax.set_title(f"Baseline QNR Distribution (n={qnr_values.size})")
-        ax.set_xlabel("QNR value")
-        ax.set_ylabel("Count")
-        ax.grid(True, alpha=0.25)
-        ax.legend(loc="best")
+        n_metrics = len(metric_distributions)
+        ncols = 2
+        nrows = int(np.ceil(n_metrics / ncols))
+        fig, axes = plt.subplots(nrows=nrows, ncols=ncols, figsize=(12, 3.2 * nrows), constrained_layout=True)
+        axes = np.asarray(axes).reshape(-1)
+
+        for ax, (name, values, color) in zip(axes, metric_distributions):
+            n_samples = values.size
+            n_bins = min(16, max(8, int(np.sqrt(n_samples))))
+
+            ax.hist(values, bins=n_bins, color=color, alpha=0.75, edgecolor="black", linewidth=0.6)
+            ax.axvline(values.mean(), color="black", linestyle="--", linewidth=1.5, label=f"mean={values.mean():.4f}")
+            ax.axvline(np.median(values), color="gray", linestyle=":", linewidth=1.5, label=f"median={np.median(values):.4f}")
+            ax.set_title(f"{name} distribution (n={n_samples})")
+            ax.set_ylabel("Count")
+            ax.grid(True, alpha=0.25)
+            ax.legend(loc="best")
+
+        for ax in axes[n_metrics:]:
+            ax.axis("off")
+
+        last_row_start = ncols * (nrows - 1)
+        for ax in axes[last_row_start:n_metrics]:
+            ax.set_xlabel("Metric value")
+
         fig.savefig(output_png, dpi=150)
         plt.close(fig)
 
