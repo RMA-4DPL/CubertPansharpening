@@ -3,16 +3,20 @@ model:
   main_loss: mse
   hsi_bands: 164
   msi_bands: 1
-  dim: 128
-  num_blocks: 2
-  scale: 4
+  dim: 56
+  num_blocks: 1
+  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_srf_model_psnr.pth
+  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_psf_model_ssim.pth
+  freeze_srf: False
+  freeze_psf: False
+  scale: 2
 optimizer:
   name: adam
   learning_rate: 1e-3
 training:
   num_epochs: 300
   batch_size: 1
-  save_interval: 100
+  save_interval: 10
 scheduler:
   name: "cosine"
   final_lr: 1e-6
@@ -21,26 +25,29 @@ scheduler:
   metric: Loss
   warmup_epochs: 30
 report:
-  report_fn: report_fusion_superresolution
+  report_fn: report_fusion_superresolution_plotless
   enabled: True
   interval_epoch: 1
 data:
-  root_path: /home/cubert_scenario_30m/data_progressive_400_x4/
-  train_splits: /home/cubert_scenario_30m/train_splits.txt
-  val_splits: /home/cubert_scenario_30m/val_splits.txt
-  tile_size: [100, 100]
+  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
+  tile_size: [410, 410]
   num_workers: 8
   shuffle_train: True
   seed: 2049
   transform:
     normalize: True
+  keep_in_memory: False
   augmentation:
   gpu_id: 1
 wandb:
   enable: True
   project: cubert_pansharp
-  name: mossfuse_superresolution_cubert30m
+  name: mossfuse_cubert30m
   save_visual_reports: True
   save_final_model: True
 hydra:
   verbose: DEBUG
+  run:
+    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d_%H-%M-%S}

@@ -15,7 +15,7 @@ from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
-from cubert_pansharp.models.metrics import compute_metrics_torch
+from cubert_pansharp.models.metrics import compute_metrics_torch, compute_psnr_torch, compute_sam_torch, compute_ssim_torch
 
 
 ##########################################################################
@@ -993,6 +993,8 @@ class MossFuse(SuperResolutionModel):
             srf_model_path: Path | None = None,
             psf_model_path: Path | None = None,
             psf_kernel_size: int = 7,
+            freeze_srf: bool = False,
+            freeze_psf: bool = False
         ):
         super(MossFuse, self).__init__()
         self.scale = scale
@@ -1009,6 +1011,14 @@ class MossFuse(SuperResolutionModel):
             self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
         else:
             self.psf_model = AnisotropicPSFKernel(kernel_size=psf_kernel_size)
+        
+        if freeze_srf:
+            for param in self.srf_model.parameters():
+                param.requires_grad = False
+        if freeze_psf:
+            for param in self.psf_model.parameters():
+                param.requires_grad = False
+
 
         self.decoder_lr = Decoder_LR(out_channels=msi_bands, dim=dim, num_blocks=num_blocks)     # LR-MSI Encoder (self-supervised)
         self.decoder_hr = Decoder_HR(out_channels=hsi_bands, dim=dim, num_blocks=num_blocks)     # HR-HSI Encoder (fusion result)
@@ -1083,16 +1093,28 @@ class MossFuse(SuperResolutionModel):
         loss = loss_ma + 0.1 * loss_decomp + loss_sct_1 + loss_sct_2 + loss_de
         loss_dict["Loss"] = loss.item()
 
+        obtained_hsi_lr = None
+        if gt_hsi is None:
+            obtained_hsi_lr = self.psf_model(
+                hr_hsi,
+                target_size=(input_hsi.shape[2], input_hsi.shape[3])
+            )
+        obtained_hsi_pan = None
+        if gt_hsi is None:
+            obtained_hsi_pan = self.srf_model(hr_hsi)
+
         if not self.training:
             if self._val_dataset_statistics is None:
-                raise RuntimeError("Validation dataset statistics weren't computed.")
-            metrics = compute_metrics_torch(
-                hr_hsi,
-                gt_hsi,
-                upsampling_ratio=self.scale,
-                max_value=self._val_dataset_statistics["max"],
-                min_value=self._val_dataset_statistics["min"]
-            )
+                raise RuntimeError("Validation dataset statistics weren't computed.")                
+            if gt_hsi is None:
+                metrics = {
+                    "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, upsampling_ratio=self.scale, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "SAM": compute_sam_torch(obtained_hsi_pan, input_msi)
+                }
+            else:
+                metrics = compute_metrics_torch(hr_hsi, hsi_out, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"])
             loss_dict.update(metrics)
 
         return loss, loss_dict
@@ -1105,45 +1127,50 @@ class MossFuse(SuperResolutionModel):
 
         for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training on epoch {epoch + 1}"):
             input_hsi, input_msi = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device)
-            gt_hsi = batch["hr_hsi"].to(self._device)
+            
+            if "hr_hsi" in batch:
+                gt_hsi = batch["hr_hsi"].to(self._device)
+            else:
+                gt_hsi = None
 
             self.zero_grad()
-            optimizer.zero_grad()
+            with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
+                optimizer.zero_grad()
 
-            (
-                features_msi_base,
-                features_msi_details,
-                features_hsi_base,
-                features_hsi_details,
-                msi_reconstructed,
-                hsi_reconstructed,
-                lr_msi_fhsi,
-                lr_msi_fmsi,
-                lr_msi_out,
-                srf,
-                psf,
-                hr_hsi,
-                hsi_fhsi,
-                msi_fhsi
-            ) = self(input_hsi, input_msi)
+                (
+                    features_msi_base,
+                    features_msi_details,
+                    features_hsi_base,
+                    features_hsi_details,
+                    msi_reconstructed,
+                    hsi_reconstructed,
+                    lr_msi_fhsi,
+                    lr_msi_fmsi,
+                    lr_msi_out,
+                    srf,
+                    psf,
+                    hr_hsi,
+                    hsi_fhsi,
+                    msi_fhsi
+                ) = self(input_hsi, input_msi)
 
-            loss, loss_dict = self.loss(
-                features_msi_base,
-                features_msi_details,
-                features_hsi_base,
-                features_hsi_details,
-                msi_reconstructed,
-                hsi_reconstructed,
-                lr_msi_fhsi,
-                lr_msi_fmsi,
-                lr_msi_out,
-                gt_hsi,
-                hr_hsi,
-                hsi_fhsi,
-                msi_fhsi,
-                input_hsi,
-                input_msi
-            )
+                loss, loss_dict = self.loss(
+                    features_msi_base,
+                    features_msi_details,
+                    features_hsi_base,
+                    features_hsi_details,
+                    msi_reconstructed,
+                    hsi_reconstructed,
+                    lr_msi_fhsi,
+                    lr_msi_fmsi,
+                    lr_msi_out,
+                    gt_hsi,
+                    hr_hsi,
+                    hsi_fhsi,
+                    msi_fhsi,
+                    input_hsi,
+                    input_msi
+                )
 
             loss.backward()
             
@@ -1168,42 +1195,47 @@ class MossFuse(SuperResolutionModel):
         with torch.no_grad():
             for batch in tqdm(dataloader, total=len(dataloader), desc=f"Validating on epoch {epoch + 1}"):
                 input_hsi, input_msi = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device)
-                gt_hsi = batch["hr_hsi"].to(self._device)
-
-                (
-                    features_msi_base,
-                    features_msi_details,
-                    features_hsi_base,
-                    features_hsi_details,
-                    msi_out,
-                    hsi_out,
-                    lr_msi_fhsi,
-                    lr_msi_fmsi,
-                    lr_msi_out,
-                    srf,
-                    psf,
-                    hr_hsi,
-                    hsi_fhsi,
-                    msi_fhsi
-                ) = self(input_hsi, input_msi)
                 
-                _, loss_dict = self.loss(
-                    features_msi_base,
-                    features_msi_details,
-                    features_hsi_base,
-                    features_hsi_details,
-                    msi_out,
-                    hsi_out,
-                    lr_msi_fhsi,
-                    lr_msi_fmsi,
-                    lr_msi_out,
-                    gt_hsi,
-                    hr_hsi,
-                    hsi_fhsi,
-                    msi_fhsi,
-                    input_hsi,
-                    input_msi
-                )
+                if "hr_hsi" in batch:
+                    gt_hsi = batch["hr_hsi"].to(self._device)
+                else:
+                    gt_hsi = None
+
+                with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16):
+                    (
+                        features_msi_base,
+                        features_msi_details,
+                        features_hsi_base,
+                        features_hsi_details,
+                        msi_out,
+                        hsi_out,
+                        lr_msi_fhsi,
+                        lr_msi_fmsi,
+                        lr_msi_out,
+                        srf,
+                        psf,
+                        hr_hsi,
+                        hsi_fhsi,
+                        msi_fhsi
+                    ) = self(input_hsi, input_msi)
+                    
+                    _, loss_dict = self.loss(
+                        features_msi_base,
+                        features_msi_details,
+                        features_hsi_base,
+                        features_hsi_details,
+                        msi_out,
+                        hsi_out,
+                        lr_msi_fhsi,
+                        lr_msi_fmsi,
+                        lr_msi_out,
+                        gt_hsi,
+                        hr_hsi,
+                        hsi_fhsi,
+                        msi_fhsi,
+                        input_hsi,
+                        input_msi
+                    )
                 for key, val in loss_dict.items():
                     epoch_stats[f"Val/{key}"] += val
 

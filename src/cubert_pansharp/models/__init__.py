@@ -93,6 +93,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 srf_model_path=Path(model_cfg.srf_model_path) if hasattr(model_cfg, "srf_model_path") else None,
                 psf_model_path=Path(model_cfg.psf_model_path) if hasattr(model_cfg, "psf_model_path") else None,
                 psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
+                freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
+                freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
             )
         elif model_cfg.name.lower() == "dmzs_guidance":
             model = DMZSGuidance(

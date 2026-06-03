@@ -9,7 +9,7 @@ from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.degradation import PSFModel, SRFModel, AnisotropicPSFKernel
-from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch
+from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch, compute_psnr_torch, compute_ssim_torch
 from cubert_pansharp.logging import get_logger
 
 logger = get_logger()
@@ -571,12 +571,14 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         # msi_loss = F.l1_loss(obtained_msi, input_msi, reduction="mean")
         loss_dict["Main Loss MSI"] = msi_loss.item()
         
-        obtained_hsi = self.psf_model(outputs, target_size=input_hsi.shape[2:])
-        hsi_loss = F.mse_loss(obtained_hsi, input_hsi, reduction="mean")
+        obtained_hsi_lr = self.psf_model(outputs, target_size=input_hsi.shape[2:])
+        obtained_hsi_pan = self.srf_model(outputs)
+        
+        hsi_loss = F.mse_loss(obtained_hsi_lr, input_hsi, reduction="mean")
         # hsi_loss = F.l1_loss(obtained_hsi, input_hsi, reduction="mean")
         loss_dict["Main Loss HSI"] = hsi_loss.item()
 
-        sam_loss = compute_sam_torch(obtained_hsi, input_hsi)
+        sam_loss = compute_sam_torch(obtained_hsi_lr, input_hsi)
         loss_dict["Main Loss SAM"] = sam_loss.item()
 
         loss = msi_loss + hsi_loss + (0.5 * sam_loss)
@@ -589,12 +591,12 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
             # msi_loss = F.l1_loss(obtained_msi, part_input_msi, reduction="mean")
             loss_dict[f"Partial Loss #{idx} MSI"] = msi_loss.item()
             
-            obtained_hsi = self.psf_model(part_output, target_size=part_target.shape[2:])
-            hsi_loss = F.mse_loss(obtained_hsi, part_target, reduction="mean")
+            obtained_hsi_lr = self.psf_model(part_output, target_size=part_target.shape[2:])
+            hsi_loss = F.mse_loss(obtained_hsi_lr, part_target, reduction="mean")
             # hsi_loss = F.l1_loss(obtained_hsi, part_target, reduction="mean")
             loss_dict[f"Partial Loss #{idx} HSI"] = hsi_loss.item()
 
-            sam_loss = compute_sam_torch(obtained_hsi, part_target)
+            sam_loss = compute_sam_torch(obtained_hsi_lr, part_target)
             loss_dict[f"Partial Loss #{idx} SAM"] = sam_loss.item()
 
             loss += self.part_loss_alpha * (msi_loss + hsi_loss + (0.5 * sam_loss))
@@ -612,13 +614,16 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
                     "The obtained metrics may not be representative of the actual performance of "
                     "the model, since the degradation may not be perfect."
                 )
-            metrics = compute_metrics_torch(
-                outputs if targets is not None else obtained_hsi,
-                targets if targets is not None else input_hsi,
-                upsampling_ratio=self.upsample_steps**2,
-                max_value=self.val_dataset_statistics["max"],
-                min_value=self.val_dataset_statistics["min"],
-            )
+
+            if targets is None:
+                metrics = {
+                    "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, upsampling_ratio=self.scale, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "SAM": compute_sam_torch(obtained_hsi_pan, input_msi)
+                }
+            else:
+                metrics = compute_metrics_torch(targets, outputs, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"])
             loss_dict.update(metrics)
         elif not self.training and targets is None:
             if self.val_dataset_statistics is None:
