@@ -1109,7 +1109,7 @@ class MossFuse(SuperResolutionModel):
             if gt_hsi is None:
                 metrics = {
                     "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, upsampling_ratio=self.scale, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
                     "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
                     "SAM": compute_sam_torch(obtained_hsi_pan, input_msi)
                 }
