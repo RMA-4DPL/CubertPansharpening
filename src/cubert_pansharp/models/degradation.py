@@ -191,3 +191,50 @@ class SRFModel(nn.Module):
         state_dict = torch.load(path, map_location="cpu")
         model.load_state_dict(state_dict)
         return model
+
+
+class GaussianSRFModel(nn.Module):
+    def __init__(self,
+                 n_bands: int,
+                 factors: int = 3,
+                 bands_msi: int = 1,
+                 ):
+        super(GaussianSRFModel, self).__init__()
+        self.n_bands = n_bands
+        self.n_bands_msi = bands_msi
+
+        # Mixture of gaussians with K components (factors) for every MSI band.
+        # There are two parameters (mean, variance) for each guassian component.
+        self.srf_param = nn.Parameter(torch.rand(bands_msi, factors, 2))
+
+    def forward(self, Z: torch.Tensor):
+        """
+        :param Z: [batchsize, block_height, block_width, bands] or [batchsize, block_height * block_width, bands]
+        :return:
+        """
+        self.SRF = self._srf_generator()
+        Y_r = torch.matmul(Z, self.SRF)
+
+        return Y_r
+    
+    def _srf_generator(self):
+        mu = self.srf_param[:, :, 0]
+        variance = self.srf_param[:, :, 1]
+
+        factors = self.srf_param.shape[1]
+        srf = torch.zeros([self.n_bands, self.n_bands_msi]).to(self.srf_param.device)
+        grid = torch.arange(self.n_bands).to(self.srf_param.device)
+
+        for i in range(self.n_bands_msi):
+            for j in range(factors):
+                srf[:, i] = srf[:, i].clone() + torch.exp(-(grid - mu[i, j]) ** 2 / (2 * variance[i, j] ** 2))
+            srf[:, i] = srf[:, i].clone() / torch.sum(srf[:, i])
+
+        return srf
+
+    @classmethod
+    def from_weights(cls, path: Path, n_bands: int) -> "GaussianSRFModel":
+        model = cls(n_bands=n_bands)
+        state_dict = torch.load(path, map_location="cpu")
+        model.load_state_dict(state_dict)
+        return model

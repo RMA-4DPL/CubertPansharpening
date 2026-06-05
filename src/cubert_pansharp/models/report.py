@@ -10,7 +10,7 @@ import wandb
 from skimage.io import imsave
 
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.preprocessing.hsi import hsi_to_rgb, default_srf
+from cubert_pansharp.preprocessing.fcc import color_system_cubert_x20
 
 def build_report_function(report_fn_name: str) -> Callable:
     if report_fn_name == "report_fusion_superresolution":
@@ -51,14 +51,14 @@ def report_fusion_superresolution_plotless(
     if target is not None:
         target = target.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
 
-    srf = default_srf(input_hsi.shape[-1])
+    color_system = color_system_cubert_x20()
 
     for i in range(input_hsi.shape[0]):
-        input_hsi_rgb = (hsi_to_rgb(input_hsi[i], srf) * 255).astype("uint8")
+        input_hsi_rgb = (color_system.spec_to_rgb(input_hsi[i]) * 255).astype("uint8")
         input_msi_rgb = (input_msi[i].squeeze() * 255).astype("uint8")
-        output_rgb = (hsi_to_rgb(output[i], srf) * 255).astype("uint8")
+        output_rgb = (color_system.spec_to_rgb(output[i]) * 255).astype("uint8")
         if target is not None:
-            target_rgb = (hsi_to_rgb(target[i], srf) * 255).astype("uint8")
+            target_rgb = (color_system.spec_to_rgb(target[i]) * 255).astype("uint8")
         
         imsave(save_folder / f"input_hsi_{i}.png", input_hsi_rgb)
         imsave(save_folder / f"input_msi_{i}.png", input_msi_rgb)
@@ -100,7 +100,7 @@ def report_fusion_superresolution(
     if target is not None:
         target = target.cpu().numpy().transpose(0, 2, 3, 1)  # Convert to [N, H, W, C]
 
-    srf = default_srf(input_hsi.shape[-1])
+    color_system = color_system_cubert_x20()
 
     ncols = 3 + (1 if target is not None else 0)
     fig, axis = plt.subplots(nrows=input_hsi.shape[0], ncols=ncols, figsize=(5 * ncols, 5 * input_hsi.shape[0]))
@@ -109,7 +109,7 @@ def report_fusion_superresolution(
         axis_row = axis[i] if input_hsi.shape[0] > 1 else axis
 
         axis_row[0].imshow(
-            hsi_to_rgb(input_hsi[i], srf) ** 0.4)
+            color_system.spec_to_rgb(input_hsi[i]))
         axis_row[0].set_title("Input HSI (RGB Composite)")
         axis_row[0].axis("off")
 
@@ -117,12 +117,13 @@ def report_fusion_superresolution(
         axis_row[1].set_title("Input MSI")
         axis_row[1].axis("off")
 
-        axis_row[2].imshow(hsi_to_rgb(output[i], srf) ** 0.4)
+        axis_row[2].imshow(color_system.spec_to_rgb(output[i]))
         axis_row[2].set_title("Output (RGB Composite)")
         axis_row[2].axis("off")
 
         if target is not None:
-            axis_row[-1].imshow(hsi_to_rgb(target[i], srf) ** 0.4)
+            axis_row[-1].imshow(color_system.spec_to_rgb(target[i]))
+            axis_row[-1].imshow(color_system.spec_to_rgb(target[i]))
             axis_row[-1].set_title("Ground Truth HSI (RGB Composite)")
             axis_row[-1].axis("off")
         else:

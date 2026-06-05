@@ -43,6 +43,7 @@ class SuperResolutionModel(ABC, nn.Module):
     @staticmethod
     def build_model(cfg: DictConfig) -> "SuperResolutionModel":
         from cubert_pansharp.models.fusion import RCAMFusionNetwork, RCAMUnsupervisedFusionNetwork
+        from cubert_pansharp.models.daem import DAEM
         from cubert_pansharp.models.mossfuse import MossFuse
         from cubert_pansharp.models.dmzs import DMZSGuidance
         
@@ -92,6 +93,19 @@ class SuperResolutionModel(ABC, nn.Module):
                 scale=model_cfg.scale,
                 srf_model_path=Path(model_cfg.srf_model_path) if hasattr(model_cfg, "srf_model_path") else None,
                 psf_model_path=Path(model_cfg.psf_model_path) if hasattr(model_cfg, "psf_model_path") else None,
+                psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
+                freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
+                freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
+            )
+        elif model_cfg.name.lower() == "daem":
+            model = DAEM(
+                hsi_bands=model_cfg.hsi_bands,
+                msi_bands=model_cfg.msi_bands,
+                scale_factor=model_cfg.scale,
+                num_endmembers=model_cfg.num_endmembers,
+                factors=model_cfg.factors,
+                srf_model_path=Path(model_cfg.srf_model_path) if model_cfg.get("srf_model_path") is not None else None,
+                psf_model_path=Path(model_cfg.psf_model_path) if model_cfg.get("psf_model_path") is not None else None,
                 psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
                 freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
                 freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
