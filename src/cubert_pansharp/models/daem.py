@@ -608,16 +608,11 @@ class ConvLayerAbundance(nn.Module):
         )
 
     def forward(self, X: torch.Tensor, Y: torch.Tensor, scale_factor: int):
-        Temp = Y.permute(0, 3, 1, 2)
-        X = X.permute(0, 3, 1, 2)
-        batchsize, height, width, bands_msi = Y.shape
-        height_hsi = X.shape[2]
-
-        A_0 = self.Encoder_0(Temp)
-        A_1 = self.Encoder_1(torch.cat([A_0, Y.permute(0, 3, 1, 2)], dim=1))
-        A_2 = self.Encoder_2(torch.cat([A_1, Y.permute(0, 3, 1, 2)], dim=1))
-        A_3 = self.Encoder_3(torch.cat([A_2, Y.permute(0, 3, 1, 2)], dim=1))
-        A = self.Encoder_4(torch.cat([A_3, Y.permute(0, 3, 1, 2)], dim=1))
+        A_0 = self.Encoder_0(Y)
+        A_1 = self.Encoder_1(torch.cat([A_0, Y], dim=1))
+        A_2 = self.Encoder_2(torch.cat([A_1, Y], dim=1))
+        A_3 = self.Encoder_3(torch.cat([A_2, Y], dim=1))
+        A = self.Encoder_4(torch.cat([A_3, Y], dim=1))
 
         return A
 
@@ -684,7 +679,7 @@ class DAEM(SuperResolutionModel):
         psf_model_path: Path | None = None,
         psf_kernel_size: int = 7,
         freeze_srf: bool = False,
-        freeze_psf: bool = False
+        freeze_psf: bool = False,
     ):
         super(DAEM, self).__init__()
         self.hsi_bands = hsi_bands
@@ -788,15 +783,13 @@ class DAEM(SuperResolutionModel):
         :param phase:
         :return:
         """
-        X = X.permute(0, 2, 3, 1)
-        Y = Y.permute(0, 2, 3, 1)
         
-        block_height_msi, block_width_msi = Y.shape[1], Y.shape[2]
-        batchsize, block_height, block_width, bands = X.shape
+        block_height_msi, block_width_msi = Y.shape[2], Y.shape[3]
+        batchsize, bands, block_height, block_width = X.shape
 
         if (stage == "train") or (stage == "test"):
             # E-step
-            A = self.abundance_net(X, Y, scale_factor=self.scale_factor)
+            A = self.abundance_net(None, Y, scale_factor=self.scale_factor)
             A = A.reshape(batchsize, self.num_endmembers, block_height_msi * block_width_msi).permute(0, 2, 1)
 
             Z_mean = self.spectral_mean_net(A)
@@ -808,10 +801,10 @@ class DAEM(SuperResolutionModel):
 
             # calculate variables for M-step
             X_r = self.psf_model(Z_r, target_size=(block_height, block_width))
-            Y_r = self.srf_model(Z_r.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+            Y_r = self.srf_model(Z_r)
 
-            Y_ds = self.psf_model(Y.permute(0, 3, 1, 2), target_size=(block_height, block_width))
-            A_ds = self.abundance_net(X, Y_ds.permute(0, 2, 3, 1), scale_factor=self.scale_factor) \
+            Y_ds = self.psf_model(Y, target_size=(block_height, block_width))
+            A_ds = self.abundance_net(None, Y_ds, scale_factor=self.scale_factor) \
                 .reshape(batchsize, self.num_endmembers,
                          block_height_msi // self.scale_factor * block_width_msi // self.scale_factor).permute(0, 2, 1)
             Z_mean_ds = self.spectral_mean_net(A_ds)
@@ -819,7 +812,7 @@ class DAEM(SuperResolutionModel):
             X_ds_r = reparameterize(Z_mean_ds, Z_var_ds)
             X_ds_r = X_ds_r.reshape(batchsize, block_height, block_width, bands).permute(0, 3, 1, 2)
 
-            X_srf = self.srf_model(X_r.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+            X_srf = self.srf_model(X_r)
             Y_psf = self.psf_model(Y_r, (block_height, block_width))
 
             # adjust each variable to 4-dim tensor
@@ -846,7 +839,7 @@ class DAEM(SuperResolutionModel):
         batchsize, bands, block_height, block_width = X.shape
 
         Y_ds = self.psf_model(Y, target_size=(block_height, block_width))
-        A_ds = self.abundance_net(X.permute(0, 2, 3, 1), Y_ds.permute(0, 2, 3, 1), scale_factor=self.scale_factor) \
+        A_ds = self.abundance_net(None, Y_ds, scale_factor=self.scale_factor) \
             .reshape(batchsize, self.num_endmembers,
                      block_height_msi // self.scale_factor * block_width_msi // self.scale_factor).permute(0, 2, 1)
 
@@ -891,7 +884,7 @@ class DAEM(SuperResolutionModel):
         loss_msi = F.l1_loss(hr_msi, Y_r)
         loss_degradation = F.l1_loss(X_srf, Y_psf)
 
-        loss = 0.5 * loss_hsi + 0.2 * loss_msi + 0.2 * loss_degradation
+        loss = (0.5 * loss_hsi) + (0.2 * loss_msi) + (0.2 * loss_degradation)
 
         loss_dict = {
             "Loss": loss,
@@ -956,6 +949,9 @@ class DAEM(SuperResolutionModel):
 
             optimizer.step()
 
+            for name, param in self.named_parameters():
+                param.requires_grad = True
+
         for key, val in epoch_stats.items():
             epoch_stats[key] = val / len(dataloader)
 
@@ -989,7 +985,7 @@ class DAEM(SuperResolutionModel):
         for key, val in epoch_stats.items():
             epoch_stats[key] = val / len(dataloader)
 
-        return epoch_stats["Val/Main Loss"], epoch_stats
+        return epoch_stats["Val/Loss"], epoch_stats
 
     @override
     def inference(self, hsi: torch.Tensor, msi: torch.Tensor) -> torch.Tensor:

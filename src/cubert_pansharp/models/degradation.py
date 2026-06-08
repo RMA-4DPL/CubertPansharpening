@@ -209,13 +209,15 @@ class GaussianSRFModel(nn.Module):
 
     def forward(self, Z: torch.Tensor):
         """
-        :param Z: [batchsize, block_height, block_width, bands] or [batchsize, block_height * block_width, bands]
+        :param Z: [batchsize, bands, block_height, block_width]
         :return:
         """
+        Z = Z.permute(0, 2, 3, 1)  # Convert to [N, H, W, C] for convolution logic
+
         self.SRF = self._srf_generator()
         Y_r = torch.matmul(Z, self.SRF)
 
-        return Y_r
+        return Y_r.permute(0, 3, 1, 2)  # Convert back to [N, C, H, W]
     
     def _srf_generator(self):
         mu = self.srf_param[:, :, 0]
