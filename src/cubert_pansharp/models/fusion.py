@@ -617,13 +617,13 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
 
             if targets is None:
                 metrics = {
-                    "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, upsampling_ratio=self.scale, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                    "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
+                    "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, upsampling_ratio=self.scale, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
                     "SAM": compute_sam_torch(obtained_hsi_lr, input_hsi)
                 }
             else:
-                metrics = compute_metrics_torch(targets, outputs, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"])
+                metrics = compute_metrics_torch(targets, outputs, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"])
             loss_dict.update(metrics)
         elif not self.training and targets is None:
             if self.val_dataset_statistics is None:

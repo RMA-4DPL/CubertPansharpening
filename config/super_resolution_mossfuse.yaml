@@ -42,7 +42,7 @@ data:
   augmentation:
   gpu_id: 1
 wandb:
-  enable: True
+  enable: False
   project: cubert_pansharp
   name: mossfuse_cubert30m
   save_visual_reports: True
@@ -50,4 +50,4 @@ wandb:
 hydra:
   verbose: DEBUG
   run:
-    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d_%H-%M-%S}
+    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
