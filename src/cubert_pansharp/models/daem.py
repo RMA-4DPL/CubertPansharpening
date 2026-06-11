@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.models.degradation import GaussianSRFModel, AnisotropicPSFKernel
+from cubert_pansharp.models.degradation import GaussianSRFModel, AnisotropicPSFKernel, SRFModel
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_ssim_torch, compute_sam_torch
 
 def sequential(*args: Any):
@@ -680,6 +680,7 @@ class DAEM(SuperResolutionModel):
         psf_kernel_size: int = 7,
         freeze_srf: bool = False,
         freeze_psf: bool = False,
+        srf_model_type: str = "gaussian",
     ):
         super(DAEM, self).__init__()
         self.hsi_bands = hsi_bands
@@ -761,10 +762,18 @@ class DAEM(SuperResolutionModel):
         else:
             self.psf_model = AnisotropicPSFKernel(kernel_size=psf_kernel_size)
 
-        if srf_model_path is not None:
-            self.srf_model = GaussianSRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
+        if srf_model_type == "gaussian":
+            if srf_model_path is not None:
+                self.srf_model = GaussianSRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
+            else:
+                self.srf_model = GaussianSRFModel(n_bands=hsi_bands)
+        elif srf_model_type == "linear":
+            if srf_model_path is not None:
+                self.srf_model = SRFModel.from_weights(srf_model_path, n_bands=hsi_bands)
+            else:
+                self.srf_model = SRFModel(n_bands=hsi_bands)
         else:
-            self.srf_model = GaussianSRFModel(n_bands=hsi_bands, factors=factors)
+            raise ValueError(f"Unsupported srf_model_type: \"{srf_model_type}\", chose either \"linear\" or \"gaussian\".")
 
         if freeze_psf:
             for param in self.psf_model.parameters():

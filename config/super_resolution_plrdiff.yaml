@@ -1,0 +1,55 @@
+model:
+  name: plrdiff
+  hsi_bands: 164
+  hsi_height: 410
+  hsi_width: 410
+  msi_bands: 1
+  diffusion_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/pretrained/I190000_E97_gen.pth
+  rank: 3
+  diffusion_steps: 4000
+  acc_steps: 800
+  dropout: 0.2
+  seed: 2049
+  scale: 2
+  psf_kernel_size: 11
+optimizer:
+  name: adam
+  learning_rate: 1e-3
+training:
+  num_epochs: 300
+  batch_size: 4
+  save_interval: 10
+scheduler:
+  name: cosine
+  final_lr: 1e-6
+  patience: 30
+  factor: 0.5
+  metric: Loss
+  warmup_epochs: 30
+report:
+  report_fn: report_fusion_superresolution_plotless
+  enabled: True
+  interval_epoch: 10
+data:
+  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
+  tile_size: [410, 410]
+  num_workers: 4
+  shuffle_train: True
+  seed: 2049
+  transform:
+    normalize: True
+  keep_in_memory: False
+  augmentation:
+  gpu_id: ~
+wandb:
+  enable: True
+  project: cubert_pansharp
+  name: plrdiff_cubert30m
+  save_visual_reports: True
+  save_final_model: True
+hydra:
+  verbose: DEBUG
+  run:
+    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}

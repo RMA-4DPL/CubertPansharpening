@@ -46,6 +46,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.daem import DAEM
         from cubert_pansharp.models.mossfuse import MossFuse
         from cubert_pansharp.models.dmzs import DMZSGuidance
+        from cubert_pansharp.models.plrdiff import PLRDiff
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -109,6 +110,22 @@ class SuperResolutionModel(ABC, nn.Module):
                 psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
                 freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
                 freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
+                srf_model_type=model_cfg.srf_model_type if hasattr(model_cfg, "srf_model_type") else "gaussian",
+            )
+        elif model_cfg.name.lower() == "plrdiff":
+            model = PLRDiff(
+                hsi_bands=model_cfg.hsi_bands,
+                hsi_height=model_cfg.hsi_height,
+                hsi_width=model_cfg.hsi_width,
+                msi_bands=model_cfg.msi_bands,
+                diffusion_model_path=Path(model_cfg.diffusion_model_path),
+                rank=model_cfg.rank,
+                diffusion_steps=model_cfg.diffusion_steps,
+                acc_steps=model_cfg.acc_steps,
+                dropout=model_cfg.dropout,
+                seed=model_cfg.seed,
+                scale=model_cfg.scale,
+                psf_kernel_size=model_cfg.psf_kernel_size,
             )
         elif model_cfg.name.lower() == "dmzs_guidance":
             model = DMZSGuidance(

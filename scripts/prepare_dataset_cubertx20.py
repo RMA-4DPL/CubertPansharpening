@@ -6,6 +6,7 @@ from PIL import Image
 import json
 
 import cv2
+import torch
 import numpy as np
 from tqdm import tqdm
 from scipy.io import loadmat, savemat
@@ -14,6 +15,7 @@ from skimage.io import imread
 from romatch import roma_outdoor
 
 from cubert_pansharp.utils.device import load_device
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel
 
 CUDA_DEVICE_ID = 0
 
@@ -63,16 +65,17 @@ if __name__ == "__main__":
     parser.add_argument("hyperspectral_dir", type=Path, help="Directory containing the raw hyperspectral images")
     parser.add_argument("panchromatic_dir", type=Path, help="Directory containing the panchromatic images")
     parser.add_argument("output_dir", type=Path, help="Directory to save the prepared dataset")
+    parser.add_argument("--wald", action="store_true", help="Whether to apply Wald's protocol to generate the low-resolution HSI from the high-resolution HSI.")
 
     args = parser.parse_args()
 
     # Create output directory if it doesn't exist
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    # hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
-    # pan_files = sorted(args.panchromatic_dir.glob("*.png"))
-    hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
-    pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
+    hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
+    pan_files = sorted(args.panchromatic_dir.glob("*.png"))
+    # hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
+    # pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
 
     normalization_stats = {}
     train_indices, val_indices = [], []
@@ -81,15 +84,21 @@ if __name__ == "__main__":
     num_train = int(total_images * TRAIN_SPLIT)
     max_pan = 0
 
+    # Only used for wald's protocol
+    psf_model = AnisotropicPSFKernel(kernel_size=7, lambda_1=1.5, lambda_2=1.5, theta=0.0).to(device)
+
     for index, (hsi_path, pan_path) in tqdm(enumerate(zip(hsi_files, pan_files)), total=len(hsi_files), desc="Processing images"):
-        # hyperspectral_data = loadmat(hsi_path)
-        hyperspectral_data = np.load(hsi_path)
+        if index < 38 or index > 226:
+            continue
 
-        # hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
-        hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
+        hyperspectral_data = loadmat(hsi_path)
+        # hyperspectral_data = np.load(hsi_path)
 
-        # pan = imread(pan_path).astype(np.float32)
-        pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
+        hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
+        # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
+
+        pan = imread(pan_path).astype(np.float32)
+        # pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
         max_pan = max(max_pan, pan.max())
         
         # Perform normalization
@@ -100,6 +109,9 @@ if __name__ == "__main__":
 
         pan_normalized = pan / pan.max()
 
+        if args.wald:
+            OUTPUT_PAN_SHAPE = (hsi.shape[0], hsi.shape[1])
+
         # Perfrom spatial downsampling of the MSI image
         pan_normalized = resize(pan_normalized, OUTPUT_PAN_SHAPE, order=2)
 
@@ -107,13 +119,29 @@ if __name__ == "__main__":
         pan_warped = warp_pan(pan_normalized, hsi_normalized)
 
         output_file = args.output_dir / f"{index}.mat"
-        savemat(
-            output_file,
-            {
-                "hsi": hsi_normalized,
-                "msi": pan_warped,
-            }
-        )
+
+        if args.wald:
+            # Generate LR-HSI from HR-HSI using Wald's protocol
+            hsi_tensor = torch.from_numpy(hsi_normalized.transpose(2, 0, 1)).unsqueeze(0).to(device)  # Shape: (1, C, H, W)
+            with torch.no_grad():
+                lr_hsi_tensor = psf_model(hsi_tensor, target_size=(hsi.shape[0] // 4, hsi.shape[1] // 4))
+            savemat(
+                output_file,
+                {
+                    "hsi": lr_hsi_tensor.cpu().numpy().squeeze().transpose(1, 2, 0),  # Shape: (H, W, C),
+                    "msi": pan_warped,
+                    "gt": hsi_normalized,  # Ground truth HR-HSI for evaluation
+                }
+            )
+        
+        else:
+            savemat(
+                output_file,
+                {
+                    "hsi": hsi_normalized,
+                    "msi": pan_warped,
+                }
+            )
 
         if index < num_train:
             train_indices.append(index)

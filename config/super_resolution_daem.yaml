@@ -6,10 +6,11 @@ model:
   scale: 2
   num_endmembers: 16
   factors: 4
-  srf_model_path: ~
-  psf_model_path: ~
+  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_srf_model_psnr.pth
+  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_psf_model_ssim.pth
   freeze_srf: False
   freeze_psf: False
+  srf_model_type: linear
 optimizer:
   name: adam
   learning_rate: 1e-3
@@ -27,7 +28,7 @@ scheduler:
 report:
   report_fn: report_fusion_superresolution_plotless
   enabled: True
-  interval_epoch: 1
+  interval_epoch: 10
 data:
   root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt

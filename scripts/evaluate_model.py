@@ -131,7 +131,7 @@ if __name__ == "__main__":
     parser.add_argument("--model_path", type=Path, required=True, help="Path to trained model checkpoint (.pth)")
     parser.add_argument("--data_path", type=Path, required=True, help="Path to dataset root containing .mat files")
     parser.add_argument("--splits_path", type=Path, required=True, help="Path to split file (e.g., val_splits.txt)")
-    parser.add_argument("--output_txt", type=Path, required=True, help="Output path for results .txt file")
+    parser.add_argument("--output_txt", type=Path, default=None, help="Output path for results .txt file")
     parser.add_argument(
         "--output_png",
         type=Path,
@@ -156,8 +156,10 @@ if __name__ == "__main__":
     assert args.batch_size > 0, "batch_size must be positive"
     assert args.num_workers >= 1, "num_workers must be >= 1"
 
-    args.output_txt.parent.mkdir(parents=True, exist_ok=True)
-    output_png = args.output_png if args.output_png is not None else args.output_txt.with_suffix(".png")
+    output_txt = args.output_txt if args.output_txt is not None else args.model_path.parent / "model_results.txt"
+
+    output_txt.parent.mkdir(parents=True, exist_ok=True)
+    output_png = args.output_png if args.output_png is not None else output_txt.with_suffix(".png")
     output_png.parent.mkdir(parents=True, exist_ok=True)
 
     device = load_device(args.gpu_id)
@@ -184,7 +186,7 @@ if __name__ == "__main__":
     psnr_pan_scores: list[float] = []
     sam_scores: list[float] = []
 
-    with args.output_txt.open("w", encoding="utf-8") as f:
+    with output_txt.open("w", encoding="utf-8") as f:
         f.write("# Baseline QNR results\n")
         f.write(f"# model_path={args.model_path}\n")
         f.write(f"# data_path={args.data_path}\n")
@@ -292,6 +294,6 @@ if __name__ == "__main__":
         fig.savefig(output_png, dpi=150)
         plt.close(fig)
 
-    print(f"Saved baseline QNR results to {args.output_txt}")
+    print(f"Saved baseline QNR results to {output_txt}")
     if qnr_scores:
         print(f"Saved QNR distribution plot to {output_png}")

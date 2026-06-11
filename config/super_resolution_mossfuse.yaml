@@ -27,7 +27,7 @@ scheduler:
 report:
   report_fn: report_fusion_superresolution_plotless
   enabled: True
-  interval_epoch: 1
+  interval_epoch: 10
 data:
   root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt

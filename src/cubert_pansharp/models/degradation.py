@@ -23,13 +23,19 @@ def _decimate_with_fixed_phase(x: torch.Tensor, target_size: tuple[int, int], ph
     return F.interpolate(x, size=target_size, mode="area")
 
 class AnisotropicPSFKernel(nn.Module):
-    def __init__(self, kernel_size: int = 7):
+    def __init__(
+            self,
+            kernel_size: int = 7,
+            lambda_1: float = 1.5,
+            lambda_2: float = 1.5,
+            theta: float = 0.0
+        ):
         super(AnisotropicPSFKernel, self).__init__()
         self.kernel_size = kernel_size
 
-        self.lambda_1 = nn.Parameter(torch.tensor([1.5]))
-        self.lambda_2 = nn.Parameter(torch.tensor([1.5]))
-        self.theta = nn.Parameter(torch.tensor([0.0]))
+        self.lambda_1 = nn.Parameter(torch.tensor([lambda_1]))
+        self.lambda_2 = nn.Parameter(torch.tensor([lambda_2]))
+        self.theta = nn.Parameter(torch.tensor([theta]))
 
     def get_kernel(self):
         # 1. Create a coordinate grid [-k/2, k/2]
