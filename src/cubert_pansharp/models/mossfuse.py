@@ -1057,12 +1057,12 @@ class MossFuse(SuperResolutionModel):
         lr_msi_out: torch.Tensor,
         # srf: torch.Tensor,
         # psf: torch.Tensor,
-        gt_hsi: torch.Tensor,
+        gt_hsi: torch.Tensor | None,
         hr_hsi: torch.Tensor,
         hsi_fhsi: torch.Tensor,
         msi_fhsi: torch.Tensor,
         input_hsi: torch.Tensor,
-        input_msi: torch.Tensor
+        input_msi: torch.Tensor,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         
         loss_dict = {}
@@ -1108,13 +1108,13 @@ class MossFuse(SuperResolutionModel):
                 raise RuntimeError("Validation dataset statistics weren't computed.")                
             if gt_hsi is None:
                 metrics = {
-                    "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                    "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                    "SAM": compute_sam_torch(obtained_hsi_lr, input_hsi)
+                    "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]).item(),
+                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]).item(),
+                    "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]).item(),
+                    "SAM": compute_sam_torch(obtained_hsi_lr, input_hsi).item()
                 }
             else:
-                metrics = compute_metrics_torch(hr_hsi, hsi_out, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"])
+                metrics = compute_metrics_torch(hr_hsi, hsi_out, upsampling_ratio=self.scale, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"])
             loss_dict.update(metrics)
 
         return loss, loss_dict
@@ -1175,7 +1175,7 @@ class MossFuse(SuperResolutionModel):
             loss.backward()
             
             for key, val in loss_dict.items():
-                epoch_stats[f"Train/{key}"] += val
+                epoch_stats[key] += val
             
             optimizer.step()
         
@@ -1237,7 +1237,7 @@ class MossFuse(SuperResolutionModel):
                         input_msi
                     )
                 for key, val in loss_dict.items():
-                    epoch_stats[f"Val/{key}"] += val
+                    epoch_stats[key] += val
 
         for key, val in epoch_stats.items():
             epoch_stats[key] = val / len(dataloader)

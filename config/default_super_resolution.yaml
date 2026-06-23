@@ -28,7 +28,7 @@ training:
 scheduler:
   name: linear_warmup
   final_lr: 1e-4
-  patiance: 30
+  patience: 30
   factor: 0.5
   metric: Loss
   warmup_epochs: 30

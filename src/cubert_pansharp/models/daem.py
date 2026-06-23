@@ -10,7 +10,7 @@ from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.degradation import GaussianSRFModel, AnisotropicPSFKernel, SRFModel
-from cubert_pansharp.models.metrics import compute_psnr_torch, compute_ssim_torch, compute_sam_torch
+from cubert_pansharp.models.metrics import compute_psnr_torch, compute_ssim_torch, compute_sam_torch, compute_metrics_torch
 
 def sequential(*args: Any):
     if len(args) == 1:
@@ -888,6 +888,8 @@ class DAEM(SuperResolutionModel):
         X_ds_r: torch.Tensor,
         X_srf: torch.Tensor,
         Y_psf: torch.Tensor,
+        Z_r: torch.Tensor | None = None,
+        target: torch.Tensor | None = None
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         loss_hsi = F.l1_loss(lr_hsi, X_r)
         loss_msi = F.l1_loss(hr_msi, Y_r)
@@ -896,21 +898,26 @@ class DAEM(SuperResolutionModel):
         loss = (0.5 * loss_hsi) + (0.2 * loss_msi) + (0.2 * loss_degradation)
 
         loss_dict = {
-            "Loss": loss,
-            "HSI Loss": loss_hsi,
-            "MSI Loss": loss_msi,
-            "Degradation Loss": loss_degradation
+            "Loss": loss.item(),
+            "HSI Loss": loss_hsi.item(),
+            "MSI Loss": loss_msi.item(),
+            "Degradation Loss": loss_degradation.item()
         }
 
         if not self.training:
             if self._val_dataset_statistics is None:
                 raise RuntimeError("Validation dataset statistics weren't computed.")
-            metrics = {
-                "PSNR(PAN)": compute_psnr_torch(Y_r, hr_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                "PSNR(HSI)": compute_psnr_torch(X_r, lr_hsi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                "SSIM": compute_ssim_torch(Y_r, hr_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]),
-                "SAM": compute_sam_torch(X_r, lr_hsi)
-            }
+            if target is not None:
+                metrics = compute_metrics_torch(
+                    Z_r, target, upsampling_ratio=self.scale_factor, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]
+                )
+            else:
+                metrics = {
+                    "PSNR(PAN)": compute_psnr_torch(Y_r, hr_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]).item(),
+                    "PSNR(HSI)": compute_psnr_torch(X_r, lr_hsi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]).item(),
+                    "SSIM": compute_ssim_torch(Y_r, hr_msi, max_value=self._val_dataset_statistics["max"], min_value=self._val_dataset_statistics["min"]).item(),
+                    "SAM": compute_sam_torch(X_r, lr_hsi).item()
+                }
             loss_dict.update(metrics)
 
         return loss, loss_dict
@@ -925,6 +932,10 @@ class DAEM(SuperResolutionModel):
         for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training on epoch {epoch + 1}"):
             lr_hsi = batch['lr_hsi'].to(self._device)
             hr_msi = batch['hr_msi'].to(self._device)
+            
+            target = None
+            if "hr_hsi" in batch:
+                target = batch['hr_hsi'].to(self._device)
 
             A_ds, A, Z_r, X_r, Y_r, X_ds_r, X_srf, Y_psf = self(lr_hsi, hr_msi, stage="train")
             
@@ -933,7 +944,7 @@ class DAEM(SuperResolutionModel):
             # optimize phi - abundance and fusion
             X_ds_r = self.forward_opt_phi(lr_hsi, hr_msi)
             loss_phi = F.l1_loss(lr_hsi, X_ds_r)
-            epoch_stats["Train/Loss Phi"] += loss_phi.item()
+            epoch_stats["Loss Phi"] += loss_phi.item()
 
             for name, param in self.named_parameters():
                 if ("srf" in name.lower()) or ("psf" in name.lower()):
@@ -950,11 +961,11 @@ class DAEM(SuperResolutionModel):
                 else:
                     param.requires_grad = True
 
-            loss_theta, loss_dict = self.loss(lr_hsi, hr_msi, X_r, Y_r, X_ds_r, X_srf, Y_psf)
+            loss_theta, loss_dict = self.loss(lr_hsi, hr_msi, X_r, Y_r, X_ds_r, X_srf, Y_psf, Z_r, target)
             loss_theta.backward(retain_graph=True)
 
             for key, val in loss_dict.items():
-                epoch_stats[f"Train/{key}"] += val.item()
+                epoch_stats[key] += val
 
             optimizer.step()
 
@@ -978,23 +989,27 @@ class DAEM(SuperResolutionModel):
                 lr_hsi = batch['lr_hsi'].to(self._device)
                 hr_msi = batch['hr_msi'].to(self._device)
 
+                target = None
+                if "hr_hsi" in batch:
+                    target = batch['hr_hsi'].to(self._device)
+
                 # Never using the ground truth with this method
                 # if "hr_hsi" in batch:
                 #     gt_hsi = batch['hr_hsi'].to(self._device)
                 # else:
                 #     gt_hsi = None
 
-                _, _, _, X_r, Y_r, X_ds_r, X_psf, Y_srf = self(lr_hsi, hr_msi, stage="test")
+                _, _, Z_r, X_r, Y_r, X_ds_r, X_psf, Y_srf = self(lr_hsi, hr_msi, stage="test")
 
-                _, loss_dict = self.loss(lr_hsi, hr_msi, X_r, Y_r, X_ds_r, X_psf, Y_srf)
+                _, loss_dict = self.loss(lr_hsi, hr_msi, X_r, Y_r, X_ds_r, X_psf, Y_srf, Z_r, target)
 
                 for key, val in loss_dict.items():
-                    epoch_stats[f"Val/{key}"] += val.item()
+                    epoch_stats[key] += val
 
         for key, val in epoch_stats.items():
             epoch_stats[key] = val / len(dataloader)
 
-        return epoch_stats["Val/Loss"], epoch_stats
+        return epoch_stats["Loss"], epoch_stats
 
     @override
     def inference(self, hsi: torch.Tensor, msi: torch.Tensor) -> torch.Tensor:

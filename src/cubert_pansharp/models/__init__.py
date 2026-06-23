@@ -47,6 +47,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.mossfuse import MossFuse
         from cubert_pansharp.models.dmzs import DMZSGuidance
         from cubert_pansharp.models.plrdiff import PLRDiff
+        from cubert_pansharp.models.bicubic import BicubicModel
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -137,6 +138,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 num_guidance_steps=model_cfg.num_guidance_steps if hasattr(model_cfg, "num_guidance_steps") else 2,
                 guide_channels=model_cfg.guide_channels if hasattr(model_cfg, "guide_channels") else 3,
             )
+        elif model_cfg.name.lower() == "bicubic":
+            model = BicubicModel(factor=model_cfg.factor if hasattr(model_cfg, "factor") else 4)
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
 

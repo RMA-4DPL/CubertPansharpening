@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
@@ -13,115 +14,9 @@ from tqdm import tqdm
 
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch
+from cubert_pansharp.models.bicubic import BicubicModel
+from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components
 from cubert_pansharp.utils.device import load_device
-
-
-def uiqi(img1: torch.Tensor, img2: torch.Tensor, window_size: int = 11) -> torch.Tensor:
-    """Compute the Universal Image Quality Index (UIQI) for 4D tensors (B, C, H, W)."""
-    if img1.shape != img2.shape:
-        raise ValueError(f"Image shapes must match. Got {img1.shape} and {img2.shape}.")
-
-    img1 = img1.float()
-    img2 = img2.float()
-
-    _, channels, _, _ = img1.shape
-    window = torch.ones(channels, 1, window_size, window_size, device=img1.device)
-    window = window / (window_size ** 2)
-
-    mu1 = F.conv2d(img1, window, padding=window_size // 2, groups=channels)
-    mu2 = F.conv2d(img2, window, padding=window_size // 2, groups=channels)
-
-    mu1_sq = mu1.pow(2)
-    mu2_sq = mu2.pow(2)
-    mu1_mu2 = mu1 * mu2
-
-    sigma1_sq = F.conv2d(img1 * img1, window, padding=window_size // 2, groups=channels) - mu1_sq
-    sigma2_sq = F.conv2d(img2 * img2, window, padding=window_size // 2, groups=channels) - mu2_sq
-    sigma12 = F.conv2d(img1 * img2, window, padding=window_size // 2, groups=channels) - mu1_mu2
-
-    numerator = 4 * sigma12 * mu1_mu2
-    denominator = (sigma1_sq + sigma2_sq) * (mu1_sq + mu2_sq)
-
-    eps = 1e-10
-    uiqi_map = numerator / (denominator + eps)
-    return uiqi_map.mean()
-
-
-def _resize_to(x: torch.Tensor, size: tuple[int, int]) -> torch.Tensor:
-    """Resize tensor to target spatial size."""
-    if x.shape[-2:] == size:
-        return x
-
-    in_h, in_w = x.shape[-2:]
-    out_h, out_w = size
-    if out_h < in_h or out_w < in_w:
-        return F.interpolate(x, size=size, mode="area")
-    return F.interpolate(x, size=size, mode="bilinear", align_corners=False)
-
-
-def baseline_qnr_components(
-    output_hsi: torch.Tensor,
-    input_hsi: torch.Tensor,
-    input_pan: torch.Tensor,
-    p: float = 1.0,
-    q: float = 1.0,
-    alpha: float = 1.0,
-    beta: float = 1.0,
-    window_size: int = 11,
-    eps: float = 1e-10,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Compute baseline QNR and its components (D_lambda, D_S)."""
-    if output_hsi.ndim != 4 or input_hsi.ndim != 4 or input_pan.ndim != 4:
-        raise ValueError("All inputs must be 4D tensors with shape (B, C, H, W).")
-    if output_hsi.shape[0] != input_hsi.shape[0] or output_hsi.shape[0] != input_pan.shape[0]:
-        raise ValueError("Batch dimensions must match between output_hsi, input_hsi and input_pan.")
-    if output_hsi.shape[1] != input_hsi.shape[1]:
-        raise ValueError("output_hsi and input_hsi must have the same number of bands (channels).")
-    if input_pan.shape[1] != 1:
-        raise ValueError("input_pan must have one channel: shape (B, 1, H, W).")
-    if p <= 0 or q <= 0:
-        raise ValueError("p and q must be strictly positive.")
-
-    output_hsi = output_hsi.float()
-    input_hsi = input_hsi.float()
-    input_pan = input_pan.float()
-
-    n_bands = output_hsi.shape[1]
-    if n_bands < 2:
-        raise ValueError("At least 2 spectral bands are required to compute D_lambda.")
-
-    spectral_sum = output_hsi.new_tensor(0.0)
-    for i in range(n_bands):
-        zi = output_hsi[:, i:i + 1, :, :]
-        xi = input_hsi[:, i:i + 1, :, :]
-        for j in range(n_bands):
-            if j == i:
-                continue
-            zj = output_hsi[:, j:j + 1, :, :]
-            xj = input_hsi[:, j:j + 1, :, :]
-            q_z = uiqi(zi, zj, window_size=window_size)
-            q_x = uiqi(xi, xj, window_size=window_size)
-            spectral_sum = spectral_sum + torch.abs(q_z - q_x).pow(p)
-
-    d_lambda = (spectral_sum / (n_bands * (n_bands - 1) + eps)).pow(1.0 / p)
-
-    pan_lr = _resize_to(input_pan, input_hsi.shape[-2:])
-    spatial_sum = output_hsi.new_tensor(0.0)
-    for i in range(n_bands):
-        zi_hr = output_hsi[:, i:i + 1, :, :]
-        xi_lr = input_hsi[:, i:i + 1, :, :]
-        q_hr = uiqi(zi_hr, input_pan, window_size=window_size)
-        q_lr = uiqi(xi_lr, pan_lr, window_size=window_size)
-        spatial_sum = spatial_sum + torch.abs(q_hr - q_lr).pow(q)
-
-    d_s = (spatial_sum / (n_bands + eps)).pow(1.0 / q)
-
-    qnr = torch.pow(torch.clamp(1.0 - d_lambda, min=0.0), alpha) * torch.pow(
-        torch.clamp(1.0 - d_s, min=0.0), beta
-    )
-    return qnr, d_lambda, d_s
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
@@ -185,6 +80,8 @@ if __name__ == "__main__":
     psnr_lr_scores: list[float] = []
     psnr_pan_scores: list[float] = []
     sam_scores: list[float] = []
+    l1_scores: list[float] = []
+    mse_scores: list[float] = []
 
     with output_txt.open("w", encoding="utf-8") as f:
         f.write("# Baseline QNR results\n")
@@ -199,8 +96,15 @@ if __name__ == "__main__":
             lr_hsi = batch["lr_hsi"].to(device)
             hr_msi = batch["hr_msi"].to(device)
 
+            hr_hsi = None
+            if "hr_hsi" in batch:
+                hr_hsi = batch["hr_hsi"].to(device)
+
             with torch.no_grad():
-                pred_hsi = model.inference(lr_hsi, hr_msi)
+                if isinstance(model, BicubicModel):
+                    pred_hsi = model(lr_hsi)
+                else:
+                    pred_hsi = model.inference(lr_hsi, hr_msi)
                 qnr, d_lambda, d_s = baseline_qnr_components(
                     pred_hsi,
                     lr_hsi,
@@ -212,17 +116,29 @@ if __name__ == "__main__":
                     window_size=args.window_size,
                 )
 
-                # We perfrom degradation spatially to compare spectrally
-                pred_hsi_lr = model.psf_model(pred_hsi, (lr_hsi.shape[-2], lr_hsi.shape[-1]))
-                # We compute SAM and PSNR
-                psnr_lr = compute_psnr_torch(pred_hsi_lr, lr_hsi, max_value=1.0, min_value=0.0).item()
-                sam_score = compute_sam_torch(pred_hsi_lr, lr_hsi).item()
+                l1_score = None
+                mse_score = None
 
-                # We perform degr adation spectral to compare spatially
-                pred_hsi_pan = model.srf_model(pred_hsi)
-                # We compute PSNR and SSIM
-                psnr_pan = compute_psnr_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
-                ssim_score = compute_ssim_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
+                if hr_hsi is None:
+                    # We perfrom degradation spatially to compare spectrally
+                    pred_hsi_lr = model.psf_model(pred_hsi, (lr_hsi.shape[-2], lr_hsi.shape[-1]))
+                    # We compute SAM and PSNR
+                    psnr_lr = compute_psnr_torch(pred_hsi_lr, lr_hsi, max_value=1.0, min_value=0.0).item()
+                    sam_score = compute_sam_torch(pred_hsi_lr, lr_hsi).item()
+
+                    # We perform degr adation spectral to compare spatially
+                    pred_hsi_pan = model.srf_model(pred_hsi)
+                    # We compute PSNR and SSIM
+                    psnr_pan = compute_psnr_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
+                    ssim_score = compute_ssim_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
+
+                else:
+                    psnr = compute_psnr_torch(pred_hsi, hr_hsi, max_value=1.0, min_value=0.0).item()
+                    ssim_score = compute_ssim_torch(pred_hsi, hr_hsi, max_value=1.0, min_value=0.0).item()
+                    sam_score = compute_sam_torch(pred_hsi, hr_hsi).item()
+                    psnr_pan = psnr_lr = psnr
+                    l1_score = F.l1_loss(pred_hsi, hr_hsi).item()
+                    mse_score = F.mse_loss(pred_hsi, hr_hsi).item()
 
             qnr_value = float(qnr.item())
             d_lambda_value = float(d_lambda.item())
@@ -231,6 +147,9 @@ if __name__ == "__main__":
             psnr_pan_value = float(psnr_pan)
             ssim_value = float(ssim_score)
             sam_value = float(sam_score)
+            l1_score = float(l1_score) if l1_score is not None else None
+            mse_score = float(mse_score) if mse_score is not None else None
+
             
             qnr_scores.append(qnr_value)
             d_lambda_scores.append(d_lambda_value)
@@ -240,7 +159,12 @@ if __name__ == "__main__":
             ssim_scores.append(ssim_value)
             sam_scores.append(sam_value)
 
-            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\n")
+            if l1_score is not None:
+                l1_scores.append(l1_score)
+            if mse_score is not None:
+                mse_scores.append(mse_score)
+
+            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\t{l1_score:.8f}\t{mse_score:.8f}\n")
 
         if qnr_scores:
             mean_qnr = sum(qnr_scores) / len(qnr_scores)
@@ -251,9 +175,11 @@ if __name__ == "__main__":
             mean_psnr_pan = sum(psnr_pan_scores) / len(psnr_pan_scores)
             mean_ssim = sum(ssim_scores) / len(ssim_scores)
             mean_sam = sum(sam_scores) / len(sam_scores)
+            mean_l1 = sum(l1_scores) / len(l1_scores) if l1_scores else None
+            mean_mse = sum(mse_scores) / len(mse_scores) if mse_scores else None
 
             f.write("\n")
-            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\n")
+            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\t{mean_l1:.8f}\t{mean_mse:.8f}\n")
 
     if qnr_scores:
         metric_distributions = [
@@ -264,6 +190,8 @@ if __name__ == "__main__":
             ("PSNR (HSI) [dB]", np.asarray(psnr_lr_scores, dtype=float), "tab:red"),
             ("SSIM [-]", np.asarray(ssim_scores, dtype=float), "tab:brown"),
             ("SAM [rad]", np.asarray(sam_scores, dtype=float), "tab:gray"),
+            ("L1 Loss", np.asarray(l1_scores, dtype=float), "tab:olive"),
+            ("MSE", np.asarray(mse_scores, dtype=float), "tab:cyan"),
         ]
 
         n_metrics = len(metric_distributions)

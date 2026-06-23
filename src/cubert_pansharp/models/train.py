@@ -79,7 +79,7 @@ def train_superresolution(
         raise NotADirectoryError(f"The provided path {save_folder.as_posix()} is not a directory.")
 
     optimizer = get_optimizer(cfg.optimizer.name, model, cfg.optimizer.learning_rate)
-    scheduler = get_scheduler(cfg.scheduler.name, optimizer, cfg.training.num_epochs, cfg.scheduler.final_lr, cfg.scheduler.patiance, cfg.scheduler.factor, cfg.scheduler.warmup_epochs)
+    scheduler = get_scheduler(cfg.scheduler.name, optimizer, cfg.training.num_epochs, cfg.scheduler.final_lr, cfg.scheduler.patience, cfg.scheduler.factor, cfg.scheduler.warmup_epochs)
 
     start_epoch = 0
 

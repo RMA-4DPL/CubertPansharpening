@@ -211,7 +211,7 @@ class GaussianSRFModel(nn.Module):
 
         # Mixture of gaussians with K components (factors) for every MSI band.
         # There are two parameters (mean, variance) for each guassian component.
-        self.srf_param = nn.Parameter(torch.rand(bands_msi, factors, 2))
+        self.srf_param = nn.Parameter(torch.rand(bands_msi, factors, 2) * n_bands)
 
     def forward(self, Z: torch.Tensor):
         """

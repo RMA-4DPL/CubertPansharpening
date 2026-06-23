@@ -1,5 +1,5 @@
 model:
-  name: rcam_fusion_unsupervised
+  name: rcam_fusion
   main_loss: mse
   in_channels: 224
   out_features: 512
@@ -11,19 +11,19 @@ model:
   msi_height: 512
   upsample_steps: 2
   n_features: 64
-  n_dense: 2
-  n_rcam: 2
-  part_loss_alpha: 0.5
+  n_dense: 4
+  n_rcam: 4
+  part_loss_alpha: 0.1
 optimizer:
   name: adam
   learning_rate: 1e-3
 training:
-  num_epochs: 100
+  num_epochs: 200
   batch_size: 4
 scheduler:
-  name: cosine
+  name: linear_warmup
   final_lr: 1e-4
-  patiance: 30
+  patience: 30
   factor: 0.5
   metric: SSIM
   warmup_epochs: 20
@@ -36,7 +36,7 @@ data:
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/afx17/train_splits_flightline.txt
   val_splits: /mnt/userdata/darcou/ssd/UniBwM/afx17/val_splits_flightline.txt
   tile_size: [128, 128]
-  num_workers: 8
+  num_workers: 2
   shuffle_train: True
   seed: 2049
   transform:
@@ -44,11 +44,11 @@ data:
   sensor_names:
     - hyperspectral_image
   augmentation:
-  gpu_id: 3
+  gpu_id: ~
 wandb:
   enable: True
   project: cubert_pansharp
-  name: rcam_fusion_unsupervised_superresolution_afx17
+  name: rcam_fusion_superresolution_afx17
   save_visual_reports: True
   save_final_model: True
 hydra:

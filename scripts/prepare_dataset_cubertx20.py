@@ -15,12 +15,12 @@ from skimage.io import imread
 from romatch import roma_outdoor
 
 from cubert_pansharp.utils.device import load_device
-from cubert_pansharp.models.degradation import AnisotropicPSFKernel
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel, GaussianSRFModel
 
 CUDA_DEVICE_ID = 0
 
-INPUT_HSI_SHAPE = (410, 410, 146)
-OUTPUT_PAN_SHAPE = (820, 820)
+INPUT_HSI_SHAPE = (408, 408, 146)
+OUTPUT_PAN_SHAPE = (816, 816)
 
 # Only train and val splits.
 VAL_SPLIT = 0.3
@@ -66,8 +66,12 @@ if __name__ == "__main__":
     parser.add_argument("panchromatic_dir", type=Path, help="Directory containing the panchromatic images")
     parser.add_argument("output_dir", type=Path, help="Directory to save the prepared dataset")
     parser.add_argument("--wald", action="store_true", help="Whether to apply Wald's protocol to generate the low-resolution HSI from the high-resolution HSI.")
+    parser.add_argument("--srf_path", default=None,type=Path, help="Path to the pre-trained SRF model weights (necessary for Wald's protocol). If not provided, a default SRF will be used.")
 
     args = parser.parse_args()
+
+    if args.wald and args.srf_path is None:
+        raise ValueError("Wald's protocol requires a pre-trained SRF model. Please provide the path to the SRF model weights using --srf_path.")
 
     # Create output directory if it doesn't exist
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -86,6 +90,7 @@ if __name__ == "__main__":
 
     # Only used for wald's protocol
     psf_model = AnisotropicPSFKernel(kernel_size=7, lambda_1=1.5, lambda_2=1.5, theta=0.0).to(device)
+    srf_model = GaussianSRFModel.from_weights(args.srf_path, n_bands=164).to(device)
 
     for index, (hsi_path, pan_path) in tqdm(enumerate(zip(hsi_files, pan_files)), total=len(hsi_files), desc="Processing images"):
         if index < 38 or index > 226:
@@ -95,6 +100,8 @@ if __name__ == "__main__":
         # hyperspectral_data = np.load(hsi_path)
 
         hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
+        hsi = hsi[2:,2:,:] # Crop to (408, 408, 146) to be divisible by 4 for wald's protocol
+
         # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
 
         pan = imread(pan_path).astype(np.float32)
@@ -111,12 +118,15 @@ if __name__ == "__main__":
 
         if args.wald:
             OUTPUT_PAN_SHAPE = (hsi.shape[0], hsi.shape[1])
+            with torch.no_grad():
+                pan_warped = srf_model(torch.from_numpy(hsi_normalized).permute(2, 0, 1).unsqueeze(0).to(device)).squeeze().cpu().numpy()
 
-        # Perfrom spatial downsampling of the MSI image
-        pan_normalized = resize(pan_normalized, OUTPUT_PAN_SHAPE, order=2)
+        else:
+            # Perfrom spatial downsampling of the MSI image
+            pan_normalized = resize(pan_normalized, OUTPUT_PAN_SHAPE, order=2)
 
-        # Perform spatial alignment
-        pan_warped = warp_pan(pan_normalized, hsi_normalized)
+            # Perform spatial alignment
+            pan_warped = warp_pan(pan_normalized, hsi_normalized)
 
         output_file = args.output_dir / f"{index}.mat"
 

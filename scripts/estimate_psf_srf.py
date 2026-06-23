@@ -9,7 +9,7 @@ from datetime import datetime
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.utils.device import load_device
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_ssim_torch
-from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel, GaussianSRFModel
 
 import numpy as np
 import matplotlib
@@ -68,7 +68,7 @@ if __name__ == "__main__":
             }
         )
 
-    srf_model = SRFModel(N_BANDS).to(device)
+    srf_model = GaussianSRFModel(N_BANDS).to(device)
     psf_model = AnisotropicPSFKernel(kernel_size=KERNEL_SIZE).to(device)
 
     opt_srf = torch.optim.Adam(srf_model.parameters(), lr=LEARNING_RATE)
@@ -100,6 +100,19 @@ if __name__ == "__main__":
                 f"{scheduler_srf.get_last_lr()[0]:.6e} (SRF), "
                 f"{scheduler_psf.get_last_lr()[0]:.6e} (PSF)"
             )
+
+
+            # Save the parameters of the current epoch
+            weights_srf = srf_model._srf_generator().cpu().detach().numpy().squeeze()
+            kernel_psf = psf_model.get_kernel().cpu().detach().numpy().squeeze()
+        
+            output_dir_srf = args.output_dir / "srf_weights"
+            output_dir_psf = args.output_dir / "psf_kernels"
+            output_dir_srf.mkdir(exist_ok=True)
+            output_dir_psf.mkdir(exist_ok=True)
+
+            np.save(output_dir_srf / f"srf_weights_epoch_{epoch}.npy", weights_srf)
+            np.save(output_dir_psf / f"psf_kernel_epoch_{epoch}.npy", kernel_psf)
 
             active_model = srf_model if phase == "SRF" else psf_model
             active_optimizer = opt_srf if phase == "SRF" else opt_psf
@@ -154,17 +167,6 @@ if __name__ == "__main__":
                 torch.save(srf_model.state_dict(), args.output_dir / "best_srf_model_psnr.pth")
                 torch.save(psf_model.state_dict(), args.output_dir / "best_psf_model_psnr.pth")
 
-            # Save the parameters of the current epoch
-            weights_srf = srf_model.get_srf_weights().cpu().detach().numpy().squeeze()
-            kernel_psf = psf_model.get_kernel().cpu().detach().numpy().squeeze()
-        
-            output_dir_srf = args.output_dir / "srf_weights"
-            output_dir_psf = args.output_dir / "psf_kernels"
-            output_dir_srf.mkdir(exist_ok=True)
-            output_dir_psf.mkdir(exist_ok=True)
-
-            np.save(output_dir_srf / f"srf_weights_epoch_{epoch}.npy", weights_srf)
-            np.save(output_dir_psf / f"psf_kernel_epoch_{epoch}.npy", kernel_psf)
 
             print(
                 f"Epoch {epoch + 1} - Average MSE: {avg_mse:.6f}, Average PSNR: {avg_psnr:.6f}, Average SSIM: {avg_ssim:.6f}"
@@ -183,7 +185,7 @@ if __name__ == "__main__":
     if USE_WANDB:   
         wandb.finish()
 
-    srf = srf_model.get_srf_weights().cpu().detach().numpy()
+    srf = srf_model._srf_generator().cpu().detach().numpy().squeeze()
     psf_cpu = psf_model.get_kernel().cpu().detach().numpy().squeeze()
 
     torch.save(srf_model.state_dict(), args.output_dir / "srf_model.pth")
