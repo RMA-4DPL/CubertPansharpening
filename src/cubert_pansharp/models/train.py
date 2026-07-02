@@ -125,7 +125,7 @@ def train_superresolution(
 
                 logger.info("Validation: " + log_message)
 
-                scheduler_metric_loss = f"Val/{cfg.scheduler.metric}"
+                scheduler_metric_loss = cfg.scheduler.metric
                 if scheduler_metric_loss not in results:
                     raise ValueError(
                         f"Scheduler metric '{cfg.scheduler.metric}' not found in validation metrics. Available metrics: {list(results.keys())}"

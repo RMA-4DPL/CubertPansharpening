@@ -48,6 +48,8 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.dmzs import DMZSGuidance
         from cubert_pansharp.models.plrdiff import PLRDiff
         from cubert_pansharp.models.bicubic import BicubicModel
+        from cubert_pansharp.models.hysure import HySure
+        from cubert_pansharp.models.inr import UnmixingINRNet
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -140,6 +142,17 @@ class SuperResolutionModel(ABC, nn.Module):
             )
         elif model_cfg.name.lower() == "bicubic":
             model = BicubicModel(factor=model_cfg.factor if hasattr(model_cfg, "factor") else 4)
+        elif model_cfg.name.lower() == "hysure":
+            model = HySure(scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4)
+        elif model_cfg.name.lower() == "unmixing_inr":
+            model = UnmixingINRNet(
+                hsi_bands=model_cfg.hsi_bands,
+                msi_bands=model_cfg.msi_bands,
+                embed_dim=model_cfg.embed_dim,
+                coord_dim=model_cfg.coord_dim,
+                num_endmembers=model_cfg.num_endmembers,
+                feature_scale=model_cfg.feature_scale,
+            )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
 

@@ -3,7 +3,7 @@ model:
   main_loss: l1
   hsi_bands: 164
   msi_bands: 1
-  scale: 4
+  scale: 2
   num_endmembers: 16
   factors: 4
   psf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_psf_model_ssim.pth
@@ -30,10 +30,10 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full/
+  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full_x2/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
   val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
-  tile_size: [102, 102]
+  tile_size: [204, 204]
   num_workers: 4
   shuffle_train: True
   seed: 2049

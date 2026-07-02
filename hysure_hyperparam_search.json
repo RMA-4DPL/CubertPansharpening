@@ -1,0 +1,19 @@
+{
+  "best_params": {
+    "basis_type": "VCA",
+    "blur_center": -1,
+    "hsize_h": 7,
+    "hsize_w": 7,
+    "iters": 150,
+    "lambda_b": 0.0178002081212689,
+    "lambda_m": 0.18579845447967172,
+    "lambda_phi": 0.0015677087304921482,
+    "lambda_r": 0.16922955620984717,
+    "mu": 0.006367731976762718,
+    "p": 22,
+    "shift": 0
+  },
+  "best_trial_number": 53,
+  "best_value_mse": 0.00013255362991049138,
+  "input_path": "/mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full/121.mat"
+}

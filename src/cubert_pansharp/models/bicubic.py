@@ -30,16 +30,16 @@ class BicubicModel(SuperResolutionModel):
     def validate(self, *args, **kwargs):
         raise NotImplementedError("BicubicModel does not support validation.")
     
-    def loss(self, input: torch.Tensor, target: torch.Tensor):
+    def loss(self, output: torch.Tensor, target: torch.Tensor):
         loss_dict = {}
         
-        loss = F.mse_loss(input, target)
+        loss = F.mse_loss(output, target)
         loss_dict["Loss"] = loss.item()
 
         if not self.training:
             if self._val_dataset_statistics is None:
                 raise RuntimeError("Validation dataset statistics have not been computed.")
-            metrics = compute_metrics_torch(input, target, min_value=self._val_dataset_statistics["min"], max_value=self._val_dataset_statistics["max"])
+            metrics = compute_metrics_torch(output, target, min_value=self._val_dataset_statistics["min"], max_value=self._val_dataset_statistics["max"])
             loss_dict.update(metrics)
 
         return loss, loss_dict

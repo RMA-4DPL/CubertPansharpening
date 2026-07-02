@@ -10,7 +10,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.autograd import grad
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
@@ -622,20 +621,9 @@ class GaussianDiffusion:
 
         model_output = []
         for b in range(Ch//3):
-            out = model(x[:,b*3:b*3+3,:,:], noise_level)
-            dh = out.shape[2] - ms
-            dw = out.shape[3] - ms
-            start_h = dh // 2
-            start_w = dw // 2
-            model_output.append(out[:,:,start_h:start_h+ms, start_w:start_w+ms])
+            model_output.append(model(x[:,b*3:b*3+3,:,:], noise_level))
         if Ch%3 != 0:
-            out = model(x[:,-3:,:,:], noise_level)[:, -(Ch%3):, :,:]
-            dh = out.shape[2] - ms
-            dw = out.shape[3] - ms
-            start_h = dh // 2
-            start_w = dw // 2
-            model_output.append(out[:,:,start_h:start_h+ms, start_w:start_w+ms])
-
+            model_output.append(model(x[:,-3:,:,:], noise_level)[:, -(Ch%3):, :,:])
         model_output = torch.cat(model_output, dim=1)
 
         # model_output = model(x, noise_level) 
@@ -770,7 +758,7 @@ class GaussianDiffusion:
         # Set residual part R
         if res == "opt":  # optimize ||D(B(R)) - res_l||_F^2 to get R
             print('Estimate residual by optimization!')
-            SGDopt = Sgdopt(F.interpolate(res_l, [Hh, Ww], mode='bicubic')).to(device)
+            SGDopt = Sgdopt(F.interpolate(res_l, [Hh, Ww], mode='bicubic')).cuda()
             optimizer = torch.optim.SGD(SGDopt.parameters(), lr=3)
             for i in range(100):
                 add_res = SGDopt()
@@ -815,7 +803,7 @@ class GaussianDiffusion:
 
             # Algorithm 1 line 4
             likelihood = norm1 + (param['eta2']/param['eta1'])*norm2
-            norm_gradX = grad(outputs=likelihood, inputs=img)[0] 
+            norm_gradX = F.grad(outputs=likelihood, inputs=img)[0] 
 
             # Algorithm 1 line 5
             out["sample"] = out["sample"] - param['eta1']*norm_gradX # 
@@ -1058,20 +1046,20 @@ class PLRDiff(SuperResolutionModel):
 
         sample, E, add_res = self.diffusion.sample_loop(
             self.model,
-            (1, self.hsi_bands, self.hsi_height * self.scale, self.hsi_width * self.scale),
+            (1, self.hsi_bands, 1, 1),
             Rr=self.rank,
             noise=None,
             model_condition=model_condition,
             param=param,
             save_root=self.save_root,
             sample_method=self.sample_method,
-            res="itp",
+            res="no",
         )
 
         # From [-1, 1] to [0, 1]
         sample = (sample + 1) / 2
 
-        hr_hsi = torch.matmul(E, sample.reshape(1, self.rank, -1)).reshape(1, self.hsi_bands, self.hsi_height * self.scale, self.hsi_width * self.scale) + add_res
+        hr_hsi = torch.matmul(E, sample.reshape(1, self.rank, -1)).reshape(1, self.hsi_bands, self.hsi_height, self.hsi_width) + add_res
 
         return hr_hsi
 
@@ -1136,6 +1124,7 @@ class PLRDiff(SuperResolutionModel):
         hsi = hsi.to(self._device)
         msi = msi.to(self._device)
 
-        hr_hsi = self.forward(hsi, msi)
+        with torch.no_grad():
+            hr_hsi = self.forward(hsi, msi)
 
         return hr_hsi

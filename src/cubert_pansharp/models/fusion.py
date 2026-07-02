@@ -318,7 +318,7 @@ class RCAMFusionNetwork(SuperResolutionModel):
         partial_targets = kwargs.get("partial_targets", [])
 
         loss_dict = {}
-        loss = F.mse_loss(outputs, targets, reduction="mean")
+        loss = F.l1_loss(outputs, targets, reduction="mean")
         loss_dict["Main Loss"] = loss.item()
 
         if -1 in self.fronzen_subnets:
@@ -327,7 +327,7 @@ class RCAMFusionNetwork(SuperResolutionModel):
             )  # Remove the contribution of the final network result in the loss fuction.
 
         for idx, (part_output, part_target) in enumerate(zip(partial_outputs, partial_targets)):
-            partial_loss_stage = F.mse_loss(part_output, part_target, reduction="mean")
+            partial_loss_stage = F.l1_loss(part_output, part_target, reduction="mean")
             if idx not in self.fronzen_subnets:
                 loss += partial_loss_stage
             loss_dict[f"Partial Loss #{idx}"] = partial_loss_stage.item()
@@ -567,15 +567,15 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
         loss = 0
 
         obtained_msi = self.srf_model(outputs)
-        msi_loss = F.mse_loss(obtained_msi, input_msi, reduction="mean")
-        # msi_loss = F.l1_loss(obtained_msi, input_msi, reduction="mean")
+        # msi_loss = F.mse_loss(obtained_msi, input_msi, reduction="mean")
+        msi_loss = F.l1_loss(obtained_msi, input_msi, reduction="mean")
         loss_dict["Main Loss MSI"] = msi_loss.item()
         
         obtained_hsi_lr = self.psf_model(outputs, target_size=input_hsi.shape[2:])
         obtained_hsi_pan = self.srf_model(outputs)
         
-        hsi_loss = F.mse_loss(obtained_hsi_lr, input_hsi, reduction="mean")
-        # hsi_loss = F.l1_loss(obtained_hsi, input_hsi, reduction="mean")
+        # hsi_loss = F.mse_loss(obtained_hsi_lr, input_hsi, reduction="mean")
+        hsi_loss = F.l1_loss(obtained_hsi_lr, input_hsi, reduction="mean")
         loss_dict["Main Loss HSI"] = hsi_loss.item()
 
         sam_loss = compute_sam_torch(obtained_hsi_lr, input_hsi)
@@ -587,12 +587,13 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
             # We compare the output to the panchromatic image
             obtained_msi = self.srf_model(part_output)
             part_input_msi = F.interpolate(input_msi, size=part_target.shape[2:], mode="nearest")
-            msi_loss = F.mse_loss(obtained_msi, part_input_msi, reduction="mean")
-            # msi_loss = F.l1_loss(obtained_msi, part_input_msi, reduction="mean")
+            # msi_loss = F.mse_loss(obtained_msi, part_input_msi, reduction="mean")
+            msi_loss = F.l1_loss(obtained_msi, part_input_msi, reduction="mean")
             loss_dict[f"Partial Loss #{idx} MSI"] = msi_loss.item()
             
             obtained_hsi_lr = self.psf_model(part_output, target_size=part_target.shape[2:])
-            hsi_loss = F.mse_loss(obtained_hsi_lr, part_target, reduction="mean")
+            # hsi_loss = F.mse_loss(obtained_hsi_lr, part_target, reduction="mean")
+            hsi_loss = F.l1_loss(obtained_hsi_lr, part_target, reduction="mean")
             # hsi_loss = F.l1_loss(obtained_hsi, part_target, reduction="mean")
             loss_dict[f"Partial Loss #{idx} HSI"] = hsi_loss.item()
 

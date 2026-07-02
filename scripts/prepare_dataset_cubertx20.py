@@ -134,13 +134,15 @@ if __name__ == "__main__":
             # Generate LR-HSI from HR-HSI using Wald's protocol
             hsi_tensor = torch.from_numpy(hsi_normalized.transpose(2, 0, 1)).unsqueeze(0).to(device)  # Shape: (1, C, H, W)
             with torch.no_grad():
-                lr_hsi_tensor = psf_model(hsi_tensor, target_size=(hsi.shape[0] // 4, hsi.shape[1] // 4))
+                lr_hsi_tensor = psf_model(hsi_tensor, target_size=(hsi.shape[0] // 2, hsi.shape[1] // 2))
+                # lr_hsi_div1 = psf_model(hsi_tensor, target_size=(hsi.shape[0] // 2, hsi.shape[1] // 2))
             savemat(
                 output_file,
                 {
                     "hsi": lr_hsi_tensor.cpu().numpy().squeeze().transpose(1, 2, 0),  # Shape: (H, W, C),
                     "msi": pan_warped,
                     "gt": hsi_normalized,  # Ground truth HR-HSI for evaluation
+                    # "lr_hsi_div1": lr_hsi_div1.cpu().numpy().squeeze().transpose(1, 2, 0),  # Shape: (H, W, C)
                 }
             )
         

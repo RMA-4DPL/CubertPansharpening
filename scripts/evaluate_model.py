@@ -15,7 +15,8 @@ from tqdm import tqdm
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.bicubic import BicubicModel
-from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components
+from cubert_pansharp.models.hysure import HySure
+from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components, filtered_qnr_components, filtered_regression_qnr_components, regression_qnr_components
 from cubert_pansharp.utils.device import load_device
 
 if __name__ == "__main__":
@@ -26,6 +27,8 @@ if __name__ == "__main__":
     parser.add_argument("--model_path", type=Path, required=True, help="Path to trained model checkpoint (.pth)")
     parser.add_argument("--data_path", type=Path, required=True, help="Path to dataset root containing .mat files")
     parser.add_argument("--splits_path", type=Path, required=True, help="Path to split file (e.g., val_splits.txt)")
+    parser.add_argument("--scale_factor", type=int, default=4, help="Scale factor for pansharpening (default: 4)")
+    parser.add_argument("--qnr_type", choices=["baseline", "filtered", "regression", "filtered+regression"], default="baseline", help="Type of QNR computation to use (default: baseline)")
     parser.add_argument("--output_txt", type=Path, default=None, help="Output path for results .txt file")
     parser.add_argument(
         "--output_png",
@@ -42,6 +45,7 @@ if __name__ == "__main__":
     parser.add_argument("--q", type=float, default=1.0, help="Exponent for D_S")
     parser.add_argument("--alpha", type=float, default=1.0, help="QNR exponent alpha")
     parser.add_argument("--beta", type=float, default=1.0, help="QNR exponent beta")
+    parser.add_argument("--sigma", type=float, default=None, help="Optional Gaussian filter sigma for filtered QNR")
 
     args = parser.parse_args()
 
@@ -82,6 +86,8 @@ if __name__ == "__main__":
     sam_scores: list[float] = []
     l1_scores: list[float] = []
     mse_scores: list[float] = []
+    spectral_sums_all: list[list[float]] = []
+    spatial_sums_all: list[list[float]] = []
 
     with output_txt.open("w", encoding="utf-8") as f:
         f.write("# Baseline QNR results\n")
@@ -90,9 +96,10 @@ if __name__ == "__main__":
         f.write(f"# splits_path={args.splits_path}\n")
         f.write(f"# batch_size={args.batch_size}, num_workers={args.num_workers}, window_size={args.window_size}\n")
         f.write(f"# p={args.p}, q={args.q}, alpha={args.alpha}, beta={args.beta}\n")
-        f.write("batch_idx\tqnr\td_lambda\td_s\tPSNR(PAN)\tPSNR(HSI)\tSSIM\tSAM\n")
+        f.write(f"# scale_factor={args.scale_factor}\n")
+        f.write("batch_idx\tqnr\td_lambda\td_s\tPSNR(PAN)\tPSNR(HSI)\tSSIM\tSAM\tL1-Loss\tMSE\n")
 
-        for batch_idx, batch in tqdm(enumerate(dataloader), total=len(dataloader), desc="Computing baseline QNR"):
+        for batch_idx, batch in tqdm(enumerate(dataloader), total=len(dataloader), desc=f"Computing {args.qnr_type} QNR"):
             lr_hsi = batch["lr_hsi"].to(device)
             hr_msi = batch["hr_msi"].to(device)
 
@@ -103,18 +110,66 @@ if __name__ == "__main__":
             with torch.no_grad():
                 if isinstance(model, BicubicModel):
                     pred_hsi = model(lr_hsi)
+                if isinstance(model, HySure):
+                    pred_hsi = model.inference(lr_hsi, hr_msi)
                 else:
                     pred_hsi = model.inference(lr_hsi, hr_msi)
-                qnr, d_lambda, d_s = baseline_qnr_components(
-                    pred_hsi,
-                    lr_hsi,
-                    hr_msi,
-                    p=args.p,
-                    q=args.q,
-                    alpha=args.alpha,
-                    beta=args.beta,
-                    window_size=args.window_size,
-                )
+
+                spectral_sums, spatial_sums = None, None
+                if args.qnr_type == "baseline":
+                    qnr, d_lambda, d_s = baseline_qnr_components(
+                        pred_hsi,
+                        lr_hsi,
+                        hr_msi,
+                        p=args.p,
+                        q=args.q,
+                        alpha=args.alpha,
+                        beta=args.beta,
+                        window_size=args.window_size,
+                    )
+                elif args.qnr_type == "filtered":
+                    qnr, d_lambda, d_s = filtered_qnr_components(
+                        pred_hsi,
+                        lr_hsi,
+                        hr_msi,
+                        p=args.p,
+                        q=args.q,
+                        alpha=args.alpha,
+                        beta=args.beta,
+                        window_size=args.window_size,
+                        sigma=args.sigma,
+                    )
+                elif args.qnr_type == "regression":
+                    qnr, d_lambda, d_s, spectral_sums, spatial_sums = regression_qnr_components(
+                        pred_hsi,
+                        lr_hsi,
+                        hr_msi,
+                        p=args.p,
+                        q=args.q,
+                        alpha=args.alpha,
+                        beta=args.beta,
+                        window_size=args.window_size,
+                        return_sums=True,
+                    )
+                elif args.qnr_type == "filtered+regression":
+                    qnr, d_lambda, d_s = filtered_regression_qnr_components(
+                        pred_hsi,
+                        lr_hsi,
+                        hr_msi,
+                        p=args.p,
+                        q=args.q,
+                        alpha=args.alpha,
+                        beta=args.beta,
+                        window_size=args.window_size,
+                        sigma=args.sigma,
+                    )
+                else:
+                    raise ValueError(f"Invalid qnr_type: {args.qnr_type}.")
+                
+                if spectral_sums is not None:
+                    spectral_sums_all.append(spectral_sums)
+                if spatial_sums is not None:
+                    spatial_sums_all.append(spatial_sums)
 
                 l1_score = None
                 mse_score = None
@@ -221,6 +276,14 @@ if __name__ == "__main__":
 
         fig.savefig(output_png, dpi=150)
         plt.close(fig)
+
+    if spectral_sums_all:
+        spectral_sums_all = np.array([np.asarray(sums, dtype=float) for sums in spectral_sums_all])
+        spatial_sums_all = np.array([np.asarray(sums, dtype=float) for sums in spatial_sums_all])
+
+        output_path_sums = output_txt.with_name(output_txt.stem + "_spectral_spatial_sums.npz")
+        np.save(output_path_sums, {"spectral_sums": spectral_sums_all, "spatial_sums": spatial_sums_all})
+        print(f"Saved spectral and spatial sums to {output_path_sums}")
 
     print(f"Saved baseline QNR results to {output_txt}")
     if qnr_scores:
