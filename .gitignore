@@ -225,3 +225,6 @@ output/
 *.h5
 *.mp4
 *.png
+
+tmp*/
+pymp*/
