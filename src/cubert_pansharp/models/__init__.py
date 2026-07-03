@@ -1,6 +1,5 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
-from functools import cached_property
 
 import torch
 import torch.nn as nn
@@ -151,8 +150,16 @@ class SuperResolutionModel(ABC, nn.Module):
                 embed_dim=model_cfg.embed_dim,
                 coord_dim=model_cfg.coord_dim,
                 num_endmembers=model_cfg.num_endmembers,
-                feature_scale=model_cfg.feature_scale,
+                base_omega=model_cfg.base_omega,
             )
+        # elif model_cfg.name.lower() == "unmixing_siren_inr":
+        #     model = UnmixingSirenINRNet(
+        #         hsi_bands=model_cfg.hsi_bands,
+        #         msi_bands=model_cfg.msi_bands,
+        #         embed_dim=model_cfg.embed_dim,
+        #         num_endmembers=model_cfg.num_endmembers,
+        #         base_omega=model_cfg.base_omega,
+        #     )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
 

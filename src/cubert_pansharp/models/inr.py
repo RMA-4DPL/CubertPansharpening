@@ -1,12 +1,15 @@
 from collections import defaultdict
+import math
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torchvision.transforms.functional as TF
 from tqdm import tqdm
 
 from cubert_pansharp.models import SuperResolutionModel
-from cubert_pansharp.models.metrics import compute_metrics_torch
+from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch
+from cubert_pansharp.models.cbam import CBAMBlock
 
 # Helper to build normalized continuous coordinate grids
 def get_coordinate_grid(height: int, width: int, device: torch.device):
@@ -20,11 +23,11 @@ def get_coordinate_grid(height: int, width: int, device: torch.device):
     # return coords.reshape(-1, 2)
     return coords
 
-class CrossAttentionFusion(nn.Module):
+
+class LinearCrossAttention(nn.Module):
     """
-    An ultra-lightweight Linear Cross-Attention block.
-    Instead of calculating a Pixel x Pixel matrix, it calculates a Channel x Channel matrix.
-    Memory footprint drops from 110 GB to less than 1 MB.
+    Efficient Linear Cross-Attention where the MSI guides the HSI features.
+    Swaps matrix multiplication order so memory scales linearly O(N) instead of quadratically O(N^2).
     """
     def __init__(self, embed_dim, num_heads=4):
         super().__init__()
@@ -36,41 +39,223 @@ class CrossAttentionFusion(nn.Module):
         self.v_proj = nn.Linear(embed_dim, embed_dim)
         self.out_proj = nn.Linear(embed_dim, embed_dim)
         
-    def forward(self, band_embed, spatial_features):
+    def forward(self, hsi_feats, msi_feats):
         """
         Args:
-            band_embed: (B, N, embed_dim) -> Spatial Query tokens (e.g., N pixels)
-            spatial_features: (B, S, embed_dim) -> Spatial Key/Value tokens (e.g., S pixels)
+            hsi_feats: (B, C, H, W) -> Acts as Query
+            msi_feats: (B, C, H, W) -> Acts as Key/Value
         """
-        B, N, C = band_embed.shape
-        _, S, _ = spatial_features.shape
+        B, C, H, W = hsi_feats.shape
+        N = H * W
         
-        # 1. Project and reshape to: (B, num_heads, Tokens, head_dim)
-        q = self.q_proj(band_embed).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
-        k = self.k_proj(spatial_features).view(B, S, self.num_heads, self.head_dim).transpose(1, 2)
-        v = self.v_proj(spatial_features).view(B, S, self.num_heads, self.head_dim).transpose(1, 2)
+        # Flatten spatial dimensions to tokens: (B, N, C)
+        q_in = hsi_feats.flatten(2).transpose(1, 2)
+        kv_in = msi_feats.flatten(2).transpose(1, 2)
         
-        # 2. Apply Softmax to Q and K independently along the Token axis (Linear Attention Trick)
-        # This acts as a normalizer so we can change the order of matrix multiplication.
+        # Project and split into multi-heads: (B, heads, Tokens, head_dim)
+        q = self.q_proj(q_in).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(kv_in).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(kv_in).view(B, N, self.num_heads, self.head_dim).transpose(1, 2)
+        
+        # Linear Attention Trick: Apply softmax independently to Q and K
         q = F.softmax(q, dim=-1)
-        k = F.softmax(k, dim=-2) # Softmax over Key tokens
+        k = F.softmax(k, dim=-2) 
         
-        # 3. Change order of operations: Multiply K^T and V first!
-        # k is (B, heads, S, head_dim) -> k.transpose(-2, -1) is (B, heads, head_dim, S)
-        # v is (B, heads, S, head_dim)
-        # Context matrix shape: (B, heads, head_dim, head_dim) -> Ultra small! (e.g., 4 x 32 x 32)
-        kv_context = torch.matmul(k.transpose(-2, -1), v)
+        # Compute Context: K^T * V -> Shape: (B, heads, head_dim, head_dim)
+        context = torch.matmul(k.transpose(-2, -1), v)
         
-        # 4. Multiply Q by the small context matrix
-        # q is (B, heads, N, head_dim)
-        # out shape: (B, heads, N, head_dim)
-        out = torch.matmul(q, kv_context)
+        # Apply Context to Queries: Q * Context -> Shape: (B, heads, N, head_dim)
+        out = torch.matmul(q, context)
         
-        # 5. Rearrange back to the original sequence shape
-        out = out.transpose(1, 2).contiguous().view(B, N, C)
+        # Re-assemble shapes back to (B, C, H, W)
+        out = out.transpose(1, 2).contiguous().view(B, N, C).transpose(1, 2).view(B, C, H, W)
         
-        return self.out_proj(out)
-    
+        return self.out_proj(out.permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+
+
+class LinearJointAttention(nn.Module):
+    """
+    Symmetrical Joint Attention where HSI and MSI features are projected
+    into a unified token pool to mutually influence each other.
+    """
+    def __init__(self, embed_dim, num_heads=4):
+        super().__init__()
+        self.num_heads = num_heads
+        self.head_dim = embed_dim // num_heads
+        
+        self.q_proj = nn.Linear(embed_dim, embed_dim)
+        self.k_proj = nn.Linear(embed_dim, embed_dim)
+        self.v_proj = nn.Linear(embed_dim, embed_dim)
+        self.out_proj = nn.Linear(embed_dim, embed_dim)
+        
+    def forward(self, hsi_feats, msi_feats):
+        """
+        Args:
+            hsi_feats: (B, C, H, W)
+            msi_feats: (B, C, H, W)
+        """
+        B, C, H, W = hsi_feats.shape
+        N = H * W
+        
+        # Flatten spatial dimensions to tokens: (B, N, C)
+        hsi_in = hsi_feats.flatten(2).transpose(1, 2)
+        msi_in = msi_feats.flatten(2).transpose(1, 2)
+        
+        # Concatenate them along the token axis! Total tokens = 2 * N
+        # This creates a unified spatial-spectral landscape
+        joint_in = torch.cat([hsi_in, msi_in], dim=1) # (B, 2*N, C)
+        
+        # Project into multi-heads: (B, heads, 2*N, head_dim)
+        q = self.q_proj(joint_in).view(B, 2*N, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(joint_in).view(B, 2*N, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(joint_in).view(B, 2*N, self.num_heads, self.head_dim).transpose(1, 2)
+        
+        # Linear Attention Trick
+        q = F.softmax(q, dim=-1)
+        k = F.softmax(k, dim=-2) 
+        
+        # Compute Context Matrix over the joint space
+        context = torch.matmul(k.transpose(-2, -1), v) # (B, heads, head_dim, head_dim)
+        
+        # Apply Context
+        out = torch.matmul(q, context) # (B, heads, 2*N, head_dim)
+        
+        # Reconstruct back to sequence shape
+        out = out.transpose(1, 2).contiguous().view(B, 2*N, C)
+        
+        # Split the attended features back into their respective domains
+        hsi_out, msi_out = torch.split(out, N, dim=1)
+        
+        # Convert back to images: (B, C, H, W)
+        hsi_out = hsi_out.transpose(1, 2).view(B, C, H, W)
+        msi_out = msi_out.transpose(1, 2).view(B, C, H, W)
+        
+        # Combine the mutually refined representations via addition
+        fused = self.out_proj((hsi_out + msi_out).permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+        return fused
+
+
+class ChannelAttentionEndmemberExtractor(nn.Module):
+    """
+    Extracts a global dictionary of K distinct endmembers for an image
+    using Cross-Channel Attention to capture global band correlations.
+    """
+    def __init__(self, num_bands_hsi=164, num_endmembers=16, hidden_dim=256):
+        super().__init__()
+        self.num_bands_hsi = num_bands_hsi
+        self.num_endmembers = num_endmembers
+        
+        # Linear projections operating across the channel dimension
+        self.q_proj = nn.Linear(num_bands_hsi, num_bands_hsi)
+        self.k_proj = nn.Linear(num_bands_hsi, num_bands_hsi)
+        self.v_proj = nn.Linear(num_bands_hsi, num_bands_hsi)
+        
+        # Scaling factor for attention stability
+        self.scale = 1.0 / math.sqrt(num_bands_hsi)
+        
+        # Final MLP to map the attended spectral features to K endmembers
+        self.mlp = nn.Sequential(
+            nn.Linear(num_bands_hsi, hidden_dim),
+            nn.ReLU(inplace=True),
+            nn.Linear(hidden_dim, num_bands_hsi * num_endmembers)
+        )
+        
+    def forward(self, lr_hsi):
+        """
+        Args:
+            lr_hsi: (B, 164, h, w)
+        Returns:
+            endmembers: (B, 164, K)
+        """
+        B, C, h, w = lr_hsi.shape
+        N = h * w  # Number of pixels acting as feature dimensions
+        
+        # 1. Reshape to (B, Pixels, Channels) so channels are our tokens
+        x = lr_hsi.flatten(2).transpose(1, 2) # (B, N, 164)
+        
+        # 2. Project to Queries, Keys, and Values
+        # We average along the spatial axis *after* the projection to get global token states
+        q = self.q_proj(x).mean(dim=1) # (B, 164)
+        k = self.k_proj(x)            # (B, N, 164)
+        v = self.v_proj(x)            # (B, N, 164)
+        
+        # 3. Cross-Channel Attention: Query (Global) x Key^T (Spatial-dense)
+        # q is (B, 164, 1), k.transpose is (B, 164, N)
+        # attn_weights shape: (B, 164, N) -> Weights indicating which pixels matter for each band
+        attn_weights = torch.bmm(q.unsqueeze(1), k.transpose(1, 2)) * self.scale
+        attn_weights = F.softmax(attn_weights, dim=-1)
+        
+        # 4. Context Aggregation: Multiply weights by Values
+        # (B, 164, N) x (B, N, 164) -> (B, 164, 164) Global Spectral Context Matrix
+        spectral_context = torch.bmm(attn_weights, v)
+        
+        # 5. Extract the dictionary via the MLP wrapper
+        # We pass the diagonal or mean of the context, or simply pool it down to a vector
+        global_spectral_vector = spectral_context.mean(dim=1) # (B, 164)
+        
+        # Map to the final flattened dictionary size (B, 164 * K)
+        dict_flat = self.mlp(global_spectral_vector)
+        
+        # Reshape to final Endmember Matrix format: (B, 164, K)
+        endmembers = dict_flat.view(B, self.num_bands_hsi, self.num_endmembers)
+        
+        # Sigmoid bounds the spectra physically between 0 and 1
+        return torch.sigmoid(endmembers)
+
+
+class AttentionGuidedBackbone(nn.Module):
+    """
+    Advanced Backbone Feature Extractor utilizing Cross-Attention fusion 
+    between HSI/MSI modalities followed by CBAM structural refinement.
+    """
+    def __init__(self, hsi_bands=164, msi_bands=1, embed_dim=128):
+        super().__init__()
+        
+        # Separate mapping layers to bring both modalities into the same feature depth
+        self.hsi_embed = nn.Sequential(
+            nn.Conv2d(hsi_bands, embed_dim, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True)
+        )
+        self.msi_embed = nn.Sequential(
+            nn.Conv2d(msi_bands, embed_dim, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True)
+        )
+        
+        # Cross-Attention block to let MSI guide HSI features
+        self.cross_attention = LinearJointAttention(embed_dim=embed_dim, num_heads=4)
+        
+        # Refinement network using sequential CBAM blocks
+        self.refinement = nn.Sequential(
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            CBAMBlock(channels=embed_dim),
+            
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            CBAMBlock(channels=embed_dim)
+        )
+
+    def forward(self, lr_hsi_up, hr_msi):
+        """
+        Args:
+            lr_hsi_up: (B, hsi_bands, H_tgt, W_tgt) -> Upsampled HSI
+            hr_msi: (B, msi_bands, H_tgt, W_tgt) -> High-res guidance image
+        """
+        # 1. Project both modalities into the shared embedding dimension space
+        hsi_features = self.hsi_embed(lr_hsi_up)  # (B, embed_dim, H_tgt, W_tgt)
+        msi_features = self.msi_embed(hr_msi)    # (B, embed_dim, H_tgt, W_tgt)
+        
+        # 2. Fuse the modalities via cross-attention (MSI provides spatial/structural context)
+        fused_features = self.cross_attention(hsi_features, msi_features)
+        
+        # Residual connection to preserve the underlying spectral features
+        fused_features = fused_features + hsi_features
+        
+        # 3. Apply CBAM-driven spatial and channel attention blocks
+        out_features = self.refinement(fused_features)
+        
+        return out_features
+
 
 class RandomFourierFeatures(nn.Module):
     def __init__(self, in_features=2, mapping_features=64, scale=15.0):
@@ -80,6 +265,7 @@ class RandomFourierFeatures(nn.Module):
     def forward(self, coords):
         projected = torch.matmul(coords, self.B)
         return torch.cat([torch.sin(projected), torch.cos(projected)], dim=-1)
+
 
 class MultiBandAbundanceDecoder(nn.Module):
     """
@@ -112,33 +298,106 @@ class MultiBandAbundanceDecoder(nn.Module):
         return F.softmax(abundances, dim=-1)
 
 
+class EdgeConditionedSirenLayer(nn.Module):
+    """
+    A SIREN layer where the sine wave frequency multiplier omega_0 
+    is dynamically modulated by the high-res structural guidance map.
+    """
+    def __init__(self, in_features, out_features, is_first=False, base_omega=30.0):
+        super().__init__()
+        self.base_omega = base_omega
+        self.is_first = is_first
+        self.linear = nn.Linear(in_features, out_features)
+        self.init_weights()
+
+    def init_weights(self):
+        with torch.no_grad():
+            if self.is_first:
+                self.linear.weight.uniform_(-1 / self.linear.in_features, 1 / self.linear.in_features)
+            else:
+                bounds = math.sqrt(6 / self.linear.in_features) / self.base_omega
+                self.linear.weight.uniform_(-bounds, bounds)
+            if self.linear.bias is not None:
+                self.linear.bias.zero_()
+
+    def forward(self, x, local_frequency_map):
+        """
+        Args:
+            x: (B, H, W, in_features)
+            local_frequency_map: (B, H, W, 1) -> Values around 1.0 for edges, lower for flat areas
+        """
+        # Dynamic frequency modulation prevents high-frequency hallucinations in flat zones
+        omega = self.base_omega * local_frequency_map
+        return torch.sin(omega * self.linear(x))
+
+
+class UnsupervisedSirenDecoder(nn.Module):
+    """
+    Modulated SIREN decoder built specifically to maintain spatial consistency
+    under indirect, unsupervised supervision loop environments.
+    """
+    def __init__(self, coord_dim=2, embed_dim=128, hidden_dim=256, num_endmembers=16, base_omega=30.0):
+        super().__init__()
+        # Pass scale information (cell_size) into the input to force scale-invariance
+        in_features = coord_dim + embed_dim + 2 
+        
+        self.layer1 = EdgeConditionedSirenLayer(in_features, hidden_dim, is_first=True, base_omega=base_omega)
+        self.layer2 = EdgeConditionedSirenLayer(hidden_dim, hidden_dim, is_first=False, base_omega=base_omega)
+        self.final_layer = nn.Linear(hidden_dim, num_endmembers)
+
+        self.init_weights()
+
+    def init_weights(self):
+        nn.init.zeros_(self.final_layer.weight)
+        nn.init.zeros_(self.final_layer.bias)
+
+    def forward(self, coords_offset, cell_size, spatial_features, edge_density):
+        # Concatenate coordinate positions, feature representations, and scale-factors 
+        # Broad-casting cell size directly assists multi-scale generalization
+        B, H, W, _ = coords_offset.shape
+        cell_size_map = cell_size.expand(B, H, W, -1)
+        
+        x = torch.cat([coords_offset, cell_size_map, spatial_features], dim=-1)
+        
+        # Sequentially evaluate features alongside dynamic frequency steering maps
+        h1 = self.layer1(x, edge_density)
+        h2 = self.layer2(h1, edge_density)
+        
+        abundances = self.final_layer(h2)
+        return F.softmax(abundances, dim=-1)
+
 class UnmixingINRNet(SuperResolutionModel):
-    def __init__(self, hsi_bands=164, msi_bands=1, embed_dim=128, coord_dim=64, num_endmembers=16, feature_scale=15.0):
+    def __init__(self, hsi_bands=164, msi_bands=1, embed_dim=128, coord_dim=64, num_endmembers=16, base_omega=30.0):
         super().__init__()
         self.num_endmembers = num_endmembers
         self.num_bands_hsi = hsi_bands
         
         # 1. Image-conditioned Endmember Dictionary Generator
         # Predicts a dynamic mixing matrix E of size (B, num_bands_hsi, num_endmembers)
-        self.endmember_extractor = nn.Sequential(
-            nn.AdaptiveAvgPool2d((1, 1)),
-            nn.Flatten(),
-            nn.Linear(hsi_bands, hidden_dim := 256),
-            nn.ReLU(inplace=True),
-            nn.Linear(hidden_dim, hsi_bands * num_endmembers)
+        self.endmember_extractor = ChannelAttentionEndmemberExtractor(
+            num_bands_hsi=hsi_bands,
+            num_endmembers=num_endmembers,
+            hidden_dim=256
         )
-        
-        # 2. Backbone Feature Extractor
-        self.spatial_backbone = nn.Sequential(
-            nn.Conv2d(hsi_bands + msi_bands, embed_dim, kernel_size=3, padding=1),
-            nn.ReLU(inplace=True),
-            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
-            nn.ReLU(inplace=True)
+
+        self.spatial_backbone = AttentionGuidedBackbone(
+            hsi_bands=hsi_bands,
+            msi_bands=msi_bands,
+            embed_dim=embed_dim
         )
+
+        # self.edge_estimator = nn.Sequential(
+        #     nn.Conv2d(msi_bands, 32, kernel_size=3, padding=1),
+        #     nn.ReLU(inplace=True),
+        #     nn.Conv2d(32, 1, kernel_size=3, padding=1),
+        #     nn.Sigmoid()
+        # )
         
         # 3. LTE & Implicit Decoder
-        self.lte = RandomFourierFeatures(in_features=2, mapping_features=coord_dim, scale=feature_scale)
+        self.lte = RandomFourierFeatures(in_features=2, mapping_features=coord_dim, scale=base_omega)
+
         self.decoder = MultiBandAbundanceDecoder(coord_dim, embed_dim, hidden_dim=256, num_endmembers=num_endmembers)
+        # self.decoder = UnsupervisedSirenDecoder(2, embed_dim, hidden_dim=256, num_endmembers=num_endmembers, base_omega=base_omega)
 
         self.val_dataset_statistics = None
 
@@ -159,11 +418,10 @@ class UnmixingINRNet(SuperResolutionModel):
         endmembers = self.endmember_extractor(lr_hsi) 
         endmembers = endmembers.view(B, self.num_bands_hsi, self.num_endmembers) # (B, 164, K)
         # Ensure endmember spectra are non-negative and physically plausible
-        endmembers = F.sigmoid(endmembers) 
 
         # --- PHASE 2: CONTINUOUS SPATIAL BACKBONE ---
         lr_hsi_up = F.interpolate(lr_hsi, size=(H_tgt, W_tgt), mode='bicubic', align_corners=True)
-        feat_map = self.spatial_backbone(torch.cat([lr_hsi_up, hr_msi], dim=1)) # (B, embed_dim, H_tgt, W_tgt)
+        feat_map = self.spatial_backbone(lr_hsi_up, hr_msi)
         
         # --- PHASE 3: LTE COORDINATE EMBEDDING ---
         # Generate target scale grid coordinates
@@ -179,8 +437,11 @@ class UnmixingINRNet(SuperResolutionModel):
         # --- PHASE 4: IMPLICIT ABUNDANCE ESTIMATION ---
         # Permute spatial features to align with the coordinate grids
         spatial_features = feat_map.permute(0, 2, 3, 1) # (B, H_tgt, W_tgt, embed_dim)
+
+        # edge_density = self.edge_estimator(hr_msi).permute(0, 2, 3, 1)
         
         # Abundances are evaluated for all target grid pixels simultaneously
+        # abundances = self.decoder(coords_offset, cell_size, spatial_features, edge_density) # (B, H_tgt, W_tgt, K)
         abundances = self.decoder(coord_features, spatial_features) # (B, H_tgt, W_tgt, K)
         
         # --- PHASE 5: LINEAR SPECTRAL UNMIXING RECONSTRUCTION ---
@@ -193,7 +454,7 @@ class UnmixingINRNet(SuperResolutionModel):
         # Reshape back to full continuous high-res spectral cube
         predicted_hsi = predicted_flat.view(B, self.num_bands_hsi, H_tgt, W_tgt)
         
-        return predicted_hsi
+        return predicted_hsi # + TF.gaussian_blur(lr_hsi_up, kernel_size=[3, 3], sigma=[0.5, 0.5])
 
     def _compute_val_statistics(self, dataloader: torch.utils.data.DataLoader) -> None:
         if self.val_dataset_statistics is not None:
@@ -288,11 +549,16 @@ class UnmixingINRNet(SuperResolutionModel):
             raise ValueError("Targets must be provided for loss computation.")
 
         # Main loss: Mean Squared Error (MSE)
-        mse_loss = F.mse_loss(output, targets)
+        l1_loss = F.l1_loss(output, targets)
+        sam_loss = compute_sam_torch(output, targets)
+
+        loss = l1_loss + (0.1 * sam_loss)
 
         # Additional metrics can be added here (e.g., PSNR, SAM, etc.)
         loss_dict = {
-            "Loss": mse_loss.item(),
+            "Loss": loss.item(),
+            "L1": l1_loss.item(),
+            "SAM": sam_loss.item()
             # Add more metrics as needed
         }
 
@@ -308,7 +574,7 @@ class UnmixingINRNet(SuperResolutionModel):
             )
             loss_dict.update(metrics)
 
-        return mse_loss, loss_dict
+        return loss, loss_dict
 
     def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None) -> torch.Tensor:
         self.eval()
@@ -318,3 +584,4 @@ class UnmixingINRNet(SuperResolutionModel):
                 msi = msi.to(self._device)
             output = self.forward(hsi, msi)
         return output
+    
