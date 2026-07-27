@@ -48,7 +48,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.plrdiff import PLRDiff
         from cubert_pansharp.models.bicubic import BicubicModel
         from cubert_pansharp.models.hysure import HySure
-        from cubert_pansharp.models.inr import UnmixingINRNet
+        from cubert_pansharp.models.inr import UnmixingINRNet, UnsupervisedUnmixingINRNet
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -152,14 +152,22 @@ class SuperResolutionModel(ABC, nn.Module):
                 num_endmembers=model_cfg.num_endmembers,
                 base_omega=model_cfg.base_omega,
             )
-        # elif model_cfg.name.lower() == "unmixing_siren_inr":
-        #     model = UnmixingSirenINRNet(
-        #         hsi_bands=model_cfg.hsi_bands,
-        #         msi_bands=model_cfg.msi_bands,
-        #         embed_dim=model_cfg.embed_dim,
-        #         num_endmembers=model_cfg.num_endmembers,
-        #         base_omega=model_cfg.base_omega,
-        #     )
+        elif model_cfg.name.lower() == "unsupervised_unmixing_inr":
+            model = UnsupervisedUnmixingINRNet(
+                hsi_bands=model_cfg.hsi_bands,
+                msi_bands=model_cfg.msi_bands,
+                embed_dim=model_cfg.embed_dim,
+                coord_dim=model_cfg.coord_dim,
+                num_endmembers=model_cfg.num_endmembers,
+                base_omega=model_cfg.base_omega,
+                srf_model_path=Path(model_cfg.srf_model_path) if model_cfg.get("srf_model_path") is not None else None,
+                psf_model_path=Path(model_cfg.psf_model_path) if model_cfg.get("psf_model_path") is not None else None,
+                psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
+                freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
+                freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
+                srf_model_type=model_cfg.srf_model_type if hasattr(model_cfg, "srf_model_type") else "gaussian",
+                scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4
+            )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
 
