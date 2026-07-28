@@ -619,7 +619,7 @@ class RCAMUnsupervisedFusionNetwork(RCAMFusionNetwork):
             if targets is None:
                 metrics = {
                     "PSNR(PAN)": compute_psnr_torch(obtained_hsi_pan, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
-                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, upsampling_ratio=self.upsample_steps ** 2, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(obtained_hsi_lr, input_hsi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
                     "SSIM": compute_ssim_torch(obtained_hsi_pan, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
                     "SAM": compute_sam_torch(obtained_hsi_lr, input_hsi)
                 }

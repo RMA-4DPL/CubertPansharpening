@@ -219,7 +219,7 @@ if __name__ == "__main__":
             if mse_score is not None:
                 mse_scores.append(mse_score)
 
-            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\t{l1_score:.8f}\t{mse_score:.8f}\n")
+            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\t{l1_score if l1_score else 0.0:.8f}\t{mse_score if mse_score else 0.0:.8f}\n")
 
         if qnr_scores:
             mean_qnr = sum(qnr_scores) / len(qnr_scores)
@@ -234,7 +234,7 @@ if __name__ == "__main__":
             mean_mse = sum(mse_scores) / len(mse_scores) if mse_scores else None
 
             f.write("\n")
-            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\t{mean_l1:.8f}\t{mean_mse:.8f}\n")
+            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\t{mean_l1 if mean_l1 is not None else 0.0:.8f}\t{mean_mse if mean_mse is not None else 0.0:.8f}\n")
 
     if qnr_scores:
         metric_distributions = [

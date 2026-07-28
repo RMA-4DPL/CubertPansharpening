@@ -29,7 +29,7 @@ NUM_EPOCHS = 300
 SAVE_FOLDER_ROOT = Path("/mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/optuna_inr_unmixing/")
 
 N_TRIALS = 250
-N_JOBS = 2
+N_JOBS = 4
 
 def make_objective():
     
@@ -52,6 +52,7 @@ def make_objective():
             "hsi_bands": HSI_BANDS,
             "msi_bands": MSI_BANDS,
             "embed_dim": embed_dim,
+            "num_blocks": 4,
             "coord_dim": coord_dim,
             "num_endmembers": num_endmembers,
             "base_omega": base_omega,

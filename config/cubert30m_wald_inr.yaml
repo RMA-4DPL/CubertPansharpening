@@ -2,7 +2,8 @@ model:
   name: unsupervised_unmixing_inr
   hsi_bands: 164
   msi_bands: 1
-  embed_dim: 256
+  embed_dim: 128
+  num_blocks: 2
   coord_dim: 64
   num_endmembers: 22
   base_omega: 40.0
@@ -18,7 +19,7 @@ optimizer:
   learning_rate: 1e-3
 training:
   num_epochs: 300
-  batch_size: 4
+  batch_size: 1
   save_interval: 10
 scheduler:
   name: "cosine"

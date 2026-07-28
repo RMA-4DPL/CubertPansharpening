@@ -440,9 +440,9 @@ def regression_qnr_components(
 
 def compute_psnr_torch(out: torch.Tensor, target: torch.Tensor, max_value: float, min_value: float) -> torch.Tensor:
     """Compute the PSNR between multiple images and targets using PyTorch."""
-    global psnr_calculator
-    if psnr_calculator is None:
-        psnr_calculator = PeakSignalNoiseRatio(data_range=max_value - min_value).to(out.device)
+    # global psnr_calculator
+    # if psnr_calculator is None:
+    psnr_calculator = PeakSignalNoiseRatio(data_range=max_value - min_value).to(out.device)
     return psnr_calculator(out, target).mean()
 
 
@@ -462,9 +462,9 @@ def compute_rmse_torch(out: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
 
 def compute_ssim_torch(out: torch.Tensor, target: torch.Tensor, max_value: float, min_value: float) -> torch.Tensor:
     """Structural Similarity Index (SSIM) using PyTorch."""
-    global ssim_calculator
-    if ssim_calculator is None:
-        ssim_calculator = StructuralSimilarityIndexMeasure(data_range=max_value - min_value).to(out.device)
+    # global ssim_calculator
+    # if ssim_calculator is None:
+    ssim_calculator = StructuralSimilarityIndexMeasure(data_range=max_value - min_value).to(out.device)
     return ssim_calculator(out, target).mean()
 
 
