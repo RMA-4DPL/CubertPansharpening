@@ -66,7 +66,7 @@ If memory issues occur, the batch size `training.batch_size` field can be tuned.
 By default, weight and biases reporting is enabled, but can be turned off with the `wandb.enable` field.
 
 ```bash
-python3 scripts/train_super_resolution.py --config-name default_super_resolution
+python3 scripts/train_super_resolution.py --config-name cubert30m_800_mossfuse
 ```
 
 Alternatively, fields can be overwritten in the command line:
