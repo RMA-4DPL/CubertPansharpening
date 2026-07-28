@@ -526,20 +526,6 @@ class UnmixingINRNet(SuperResolutionModel):
             msi_bands=msi_bands,
             embed_dim=embed_dim
         )
-
-        # self.backbone = ModalityComplementaryBackbone(
-        #     hsi_bands=hsi_bands,
-        #     msi_bands=msi_bands,
-        #     embed_dim=embed_dim,
-        #     num_blocks=num_blocks,
-        # )
-
-        # self.edge_estimator = nn.Sequential(
-        #     nn.Conv2d(msi_bands, 32, kernel_size=3, padding=1),
-        #     nn.ReLU(inplace=True),
-        #     nn.Conv2d(32, 1, kernel_size=3, padding=1),
-        #     nn.Sigmoid()
-        # )
         
         # 3. LTE & Implicit Decoder
         self.lte = RandomFourierFeatures(in_features=2, mapping_features=coord_dim, scale=base_omega)
@@ -571,7 +557,6 @@ class UnmixingINRNet(SuperResolutionModel):
         lr_hsi_up = F.interpolate(lr_hsi, size=(H_tgt, W_tgt), mode='bicubic', align_corners=True)
 
         feat_map = self.spatial_backbone(lr_hsi_up, hr_msi)
-        # feat_map, hsi_comp_feats, msi_comp_feats, shared_feats_hsi, shared_feats_msi = self.backbone(lr_hsi_up, hr_msi)
         
         # --- PHASE 3: LTE COORDINATE EMBEDDING ---
         # Generate target scale grid coordinates
@@ -604,7 +589,6 @@ class UnmixingINRNet(SuperResolutionModel):
         # Reshape back to full continuous high-res spectral cube
         predicted_hsi = predicted_flat.view(B, self.num_bands_hsi, H_tgt, W_tgt)
         
-        # return predicted_hsi, hsi_comp_feats, msi_comp_feats, shared_feats_hsi, shared_feats_msi # + TF.gaussian_blur(lr_hsi_up, kernel_size=[3, 3], sigma=[0.5, 0.5])
         return predicted_hsi
 
     def _compute_val_statistics(self, dataloader: torch.utils.data.DataLoader) -> None:
@@ -641,7 +625,6 @@ class UnmixingINRNet(SuperResolutionModel):
 
             optimizer.zero_grad()
 
-            # output, comp_hsi_feats, comp_msi_feats, shared_feats_hsi, shared_feats_msi = self(input_hsi, input_msi)
             output = self(input_hsi, input_msi)
 
             loss, loss_dict = self.loss(
@@ -650,10 +633,6 @@ class UnmixingINRNet(SuperResolutionModel):
                 epoch=epoch,
                 input_hsi=input_hsi,
                 input_msi=input_msi,
-                # comp_hsi_feats=comp_hsi_feats,
-                # comp_msi_feats=comp_msi_feats,
-                # shared_feats_hsi=shared_feats_hsi,
-                # shared_feats_msi=shared_feats_msi
             )
 
             loss.backward()
@@ -682,7 +661,6 @@ class UnmixingINRNet(SuperResolutionModel):
                 if "hr_hsi" in batch:
                     target = batch["hr_hsi"].to(self._device)
 
-                # output, comp_hsi_feats, comp_msi_feats, shared_feats_hsi, shared_feats_msi = self(input_hsi, input_msi)
                 output = self(input_hsi, input_msi)
 
                 _, loss_dict = self.loss(
@@ -691,10 +669,6 @@ class UnmixingINRNet(SuperResolutionModel):
                     epoch=epoch,
                     input_hsi=input_hsi,
                     input_msi=input_msi,
-                    # comp_hsi_feats=comp_hsi_feats,
-                    # comp_msi_feats=comp_msi_feats,
-                    # shared_feats_hsi=shared_feats_hsi,
-                    # shared_feats_msi=shared_feats_msi
                 )
 
                 for key, val in loss_dict.items():
@@ -717,27 +691,13 @@ class UnmixingINRNet(SuperResolutionModel):
         l1_loss = F.l1_loss(output, targets)
         sam_loss = compute_sam_torch(output, targets)
 
-        # comp_hsi_feats = kwargs.get("comp_hsi_feats", None)
-        # comp_msi_feats = kwargs.get("comp_msi_feats", None)
-        # shared_feats_hsi = kwargs.get("shared_feats_hsi", None)
-        # shared_feats_msi = kwargs.get("shared_feats_msi", None)
-
-        # subspace_clustering = cal_decomp_loss(
-        #     shared_feats_msi,
-        #     comp_msi_feats,
-        #     shared_feats_hsi,
-        #     comp_hsi_feats
-        # )
-
-        loss = l1_loss + (0.1 * sam_loss) # + (0.1 * subspace_clustering)
+        loss = l1_loss + (0.1 * sam_loss)
 
         # Additional metrics can be added here (e.g., PSNR, SAM, etc.)
         loss_dict = {
             "Loss": loss.item(),
             "L1": l1_loss.item(),
             "SAM": sam_loss.item(),
-            # "Subspace clustering": subspace_clustering.item()
-            # Add more metrics as needed
         }
 
         if not self.training:
@@ -830,23 +790,10 @@ class UnsupervisedUnmixingINRNet(UnmixingINRNet):
         hsi_reconstructed = self.psf_model(output, target_size=input_hsi.shape[-2:])
         msi_reconstructed = self.srf_model(output)
 
-        # comp_hsi_feats = kwargs.get("comp_hsi_feats", None)
-        # comp_msi_feats = kwargs.get("comp_msi_feats", None)
-        # shared_feats_hsi = kwargs.get("shared_feats_hsi", None)
-        # shared_feats_msi = kwargs.get("shared_feats_msi", None)
-
-        # subspace_clustering = cal_decomp_loss(
-        #     shared_feats_msi,
-        #     comp_msi_feats,
-        #     shared_feats_hsi,
-        #     comp_hsi_feats
-        # )
-
         loss_hsi = F.l1_loss(hsi_reconstructed, input_hsi)
         loss_sam = compute_sam_torch(hsi_reconstructed, input_hsi)
         loss_msi = F.l1_loss(msi_reconstructed, input_msi)
 
-        # loss = loss_hsi + loss_msi + (0.1 * loss_sam) + (0.1 * subspace_clustering)
         loss = loss_hsi + loss_msi + (0.1 * loss_sam)
         
         # If targets are provided, compute supervised loss
@@ -855,7 +802,6 @@ class UnsupervisedUnmixingINRNet(UnmixingINRNet):
             "Loss HSI": loss_hsi.item(),
             "Loss MSI": loss_msi.item(),
             "SAM": loss_sam.item(),
-            # "Subspace clustering": subspace_clustering.item(),
         })
 
         if not self.training:
@@ -885,12 +831,3 @@ class UnsupervisedUnmixingINRNet(UnmixingINRNet):
                 raise RuntimeError("Validation dataset statistics weren't computed.")
 
         return loss, loss_dict
-
-if __name__ == "__main__":
-    # Example input: Batch=2, Channels=31 (e.g. HSI or MSI), 64x64 spatial
-    dummy_input = torch.randn(2, 31, 64, 64)
-    encoder = BaseEncoder(in_channels=31, embed_dim=64, num_blocks=4)
-    out_features = encoder(dummy_input)
-    
-    print("Input shape:   ", dummy_input.shape)
-    print("Base Features: ", out_features.shape)  # Should be [2, 64, 64, 64]
