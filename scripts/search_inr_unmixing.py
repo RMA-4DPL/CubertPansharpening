@@ -28,8 +28,9 @@ BATCH_SIZE = 4
 NUM_EPOCHS = 300
 SAVE_FOLDER_ROOT = Path("/mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/optuna_inr_unmixing/")
 
-N_TRIALS = 250
-N_JOBS = 4
+N_TRIALS = 100
+N_JOBS = 2
+GPU_IDS = np.arange(N_JOBS, dtype=int).tolist()
 
 def make_objective():
     
@@ -65,7 +66,8 @@ def make_objective():
             "scale": SCALE,
         })
 
-        device = load_device()
+        device_number = trial.number % len(GPU_IDS)
+        device = load_device(gpu_id=GPU_IDS[device_number])
 
         sr_model = SuperResolutionModel.build_model(model_cfg)
         sr_model = sr_model.to(device)
