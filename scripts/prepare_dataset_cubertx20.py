@@ -15,7 +15,7 @@ from skimage.io import imread
 from romatch import roma_outdoor
 
 from cubert_pansharp.utils.device import load_device
-from cubert_pansharp.models.degradation import AnisotropicPSFKernel, GaussianSRFModel
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel, GaussianSRFModel, SRFModel
 
 CUDA_DEVICE_ID = 0
 
@@ -67,6 +67,7 @@ if __name__ == "__main__":
     parser.add_argument("output_dir", type=Path, help="Directory to save the prepared dataset")
     parser.add_argument("--wald", action="store_true", help="Whether to apply Wald's protocol to generate the low-resolution HSI from the high-resolution HSI.")
     parser.add_argument("--srf_path", default=None,type=Path, help="Path to the pre-trained SRF model weights (necessary for Wald's protocol). If not provided, a default SRF will be used.")
+    parser.add_argument("--factor", type=int, default=4, help="Downsampling factor for Wald's protocol. Default is 4.")
 
     args = parser.parse_args()
 
@@ -76,10 +77,10 @@ if __name__ == "__main__":
     # Create output directory if it doesn't exist
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
-    pan_files = sorted(args.panchromatic_dir.glob("*.png"))
-    # hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
-    # pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
+    # hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
+    # pan_files = sorted(args.panchromatic_dir.glob("*.png"))
+    hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
+    pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
 
     normalization_stats = {}
     train_indices, val_indices = [], []
@@ -90,22 +91,28 @@ if __name__ == "__main__":
 
     # Only used for wald's protocol
     psf_model = AnisotropicPSFKernel(kernel_size=7, lambda_1=1.5, lambda_2=1.5, theta=0.0).to(device)
-    srf_model = GaussianSRFModel.from_weights(args.srf_path, n_bands=164).to(device)
+    srf_model = SRFModel.from_weights(args.srf_path, n_bands=164).to(device)
 
     for index, (hsi_path, pan_path) in tqdm(enumerate(zip(hsi_files, pan_files)), total=len(hsi_files), desc="Processing images"):
-        if index < 38 or index > 226:
+        if index < 130 or index > (159 * 10):  # Remove more or less initial and final images (drone on the ground)
             continue
 
-        hyperspectral_data = loadmat(hsi_path)
-        # hyperspectral_data = np.load(hsi_path)
+        # hyperspectral_data = loadmat(hsi_path)
+        hyperspectral_data = np.load(hsi_path)
 
-        hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
+        hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
+        # hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
         hsi = hsi[2:,2:,:] # Crop to (408, 408, 146) to be divisible by 4 for wald's protocol
 
         # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
 
-        pan = imread(pan_path).astype(np.float32)
-        # pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
+        # pan = imread(pan_path).astype(np.float32)
+        try:
+            pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
+        except Exception as e:
+            print(f"Error loading {pan_path}: {e} skipping this file.")
+            continue
+
         max_pan = max(max_pan, pan.max())
         
         # Perform normalization
@@ -134,7 +141,7 @@ if __name__ == "__main__":
             # Generate LR-HSI from HR-HSI using Wald's protocol
             hsi_tensor = torch.from_numpy(hsi_normalized.transpose(2, 0, 1)).unsqueeze(0).to(device)  # Shape: (1, C, H, W)
             with torch.no_grad():
-                lr_hsi_tensor = psf_model(hsi_tensor, target_size=(hsi.shape[0] // 2, hsi.shape[1] // 2))
+                lr_hsi_tensor = psf_model(hsi_tensor, target_size=(hsi.shape[0] // args.factor, hsi.shape[1] // args.factor))
                 # lr_hsi_div1 = psf_model(hsi_tensor, target_size=(hsi.shape[0] // 2, hsi.shape[1] // 2))
             savemat(
                 output_file,

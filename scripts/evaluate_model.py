@@ -16,6 +16,7 @@ from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.bicubic import BicubicModel
 from cubert_pansharp.models.hysure import HySure
+from cubert_pansharp.models.inr import UnsupervisedUnmixingINRNetV2
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components, filtered_qnr_components, filtered_regression_qnr_components, regression_qnr_components
 from cubert_pansharp.utils.device import load_device
 
@@ -107,14 +108,18 @@ if __name__ == "__main__":
             if "hr_hsi" in batch:
                 hr_hsi = batch["hr_hsi"].to(device)
 
-            with torch.no_grad():
-                if isinstance(model, BicubicModel):
+            if isinstance(model, BicubicModel):
+                with torch.no_grad():
                     pred_hsi = model(lr_hsi)
-                if isinstance(model, HySure):
-                    pred_hsi = model.inference(lr_hsi, hr_msi)
-                else:
-                    pred_hsi = model.inference(lr_hsi, hr_msi)
+            elif isinstance(model, HySure):
+                pred_hsi = model.inference(lr_hsi, hr_msi)
+            elif isinstance(model, UnsupervisedUnmixingINRNetV2):
+                print("Inference with test adaptation")
+                pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
+            else:
+                pred_hsi = model.inference(lr_hsi, hr_msi)
 
+            with torch.no_grad():
                 spectral_sums, spatial_sums = None, None
                 if args.qnr_type == "baseline":
                     qnr, d_lambda, d_s = baseline_qnr_components(

@@ -40,7 +40,7 @@ def get_scheduler(scheduler_name: str, optimizer: torch.optim.Optimizer, num_epo
         )
     elif scheduler_name == "cosine_warm_restarts":
         return torch.optim.lr_scheduler.CosineAnnealingWarmRestarts(
-            optimizer=optimizer, T_0=num_epochs // 32, T_mult=1, eta_min=final_lr
+            optimizer=optimizer, T_0=num_epochs // 4, T_mult=1, eta_min=final_lr
         )
     elif scheduler_name == "linear_warmup":
         return get_linear_schedule_with_warmup(

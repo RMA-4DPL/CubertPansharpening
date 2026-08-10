@@ -211,6 +211,124 @@ class ChannelAttentionEndmemberExtractor(nn.Module):
         return torch.sigmoid(endmembers)
 
 
+class HierarchicalSpectralEmbed(nn.Module):
+    """Deep hierarchical embedding for High-Dimensional Low-Res HSI.
+    Uses 1x1 spectral bottlenecks, depthwise separable spatial convolutions, 
+    and channel attention.
+    """
+    def __init__(self, in_bands=164, embed_dim=128):
+        super().__init__()
+        mid_dim = max(in_bands // 2, embed_dim)
+        
+        # Step 1: Non-linear spectral bottleneck
+        self.spectral_bottleneck = nn.Sequential(
+            nn.Conv2d(in_bands, mid_dim, kernel_size=1),
+            nn.GroupNorm(8, mid_dim),
+            nn.GELU(),
+            nn.Conv2d(mid_dim, embed_dim, kernel_size=1),
+            nn.GroupNorm(8, embed_dim),
+            nn.GELU()
+        )
+        
+        # Step 2: Spatial contextual extraction (Depthwise Separable)
+        self.spatial_context = nn.Sequential(
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1, groups=embed_dim),
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=1),
+            nn.GroupNorm(8, embed_dim),
+            nn.GELU(),
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1, groups=embed_dim),
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=1),
+            nn.GroupNorm(8, embed_dim)
+        )
+        
+        # Step 3: Spectral Channel Attention (Squeeze-and-Excitation)
+        self.se = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(embed_dim, embed_dim // 4, kernel_size=1),
+            nn.GELU(),
+            nn.Conv2d(embed_dim // 4, embed_dim, kernel_size=1),
+            nn.Sigmoid()
+        )
+
+    def forward(self, x):
+        x = self.spectral_bottleneck(x)
+        res = x
+        x = self.spatial_context(x)
+        x = x * self.se(x)
+        return F.gelu(x + res)
+
+
+class MultiScaleSpatialEmbed(nn.Module):
+    """Multi-scale spatial feature extractor for High-Res Single-Band/Multi-Band MSI.
+    Extracts micro-edges and macro-structures simultaneously.
+    """
+    def __init__(self, in_bands=1, embed_dim=128):
+        super().__init__()
+        branch_dim = embed_dim // 4
+        
+        # Branch 1: 1x1 point features
+        self.b1 = nn.Sequential(
+            nn.Conv2d(in_bands, branch_dim, kernel_size=1),
+            nn.GroupNorm(2, branch_dim),
+            nn.GELU()
+        )
+        # Branch 2: 3x3 local fine edges
+        self.b2 = nn.Sequential(
+            nn.Conv2d(in_bands, branch_dim, kernel_size=3, padding=1),
+            nn.GroupNorm(2, branch_dim),
+            nn.GELU()
+        )
+        # Branch 3: 5x5 broader structural edges
+        self.b3 = nn.Sequential(
+            nn.Conv2d(in_bands, branch_dim, kernel_size=5, padding=2),
+            nn.GroupNorm(2, branch_dim),
+            nn.GELU()
+        )
+        # Branch 4: Dilated 3x3 context (rate=2)
+        self.b4 = nn.Sequential(
+            nn.Conv2d(in_bands, branch_dim, kernel_size=3, padding=2, dilation=2),
+            nn.GroupNorm(2, branch_dim),
+            nn.GELU()
+        )
+        
+        # Feature integration layer
+        self.out_proj = nn.Sequential(
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
+            nn.GroupNorm(8, embed_dim),
+            nn.GELU()
+        )
+
+    def forward(self, x):
+        feat = torch.cat([self.b1(x), self.b2(x), self.b3(x), self.b4(x)], dim=1)
+        return self.out_proj(feat)
+
+class HighFrequencyEdgeExtractor(nn.Module):
+    """Extracts high-frequency structural edge maps from high-res guidance image (MSI)."""
+
+    def __init__(self, in_channels=1):
+        super().__init__()
+        sobel_x = (
+            torch.tensor([[-1, 0, 1], [-2, 0, 2], [-1, 0, 1]], dtype=torch.float32)
+            .view(1, 1, 3, 3)
+            .repeat(in_channels, 1, 1, 1)
+        )
+        sobel_y = (
+            torch.tensor([[-1, -2, -1], [0, 0, 0], [1, 2, 1]], dtype=torch.float32)
+            .view(1, 1, 3, 3)
+            .repeat(in_channels, 1, 1, 1)
+        )
+
+        self.register_buffer("sobel_x", sobel_x)
+        self.register_buffer("sobel_y", sobel_y)
+
+    def forward(self, x):
+        # Compute spatial gradients along x and y
+        grad_x = F.conv2d(x, self.sobel_x, padding=1, groups=x.shape[1])
+        grad_y = F.conv2d(x, self.sobel_y, padding=1, groups=x.shape[1])
+        edge_map = torch.sqrt(grad_x**2 + grad_y**2 + 1e-6)
+        return edge_map
+
+
 class AttentionGuidedBackbone(nn.Module):
     """
     Advanced Backbone Feature Extractor utilizing Cross-Attention fusion 
@@ -228,6 +346,16 @@ class AttentionGuidedBackbone(nn.Module):
             nn.Conv2d(msi_bands, embed_dim, kernel_size=3, padding=1),
             nn.ReLU(inplace=True)
         )
+        # self.hsi_embed = HierarchicalSpectralEmbed(in_bands=hsi_bands, embed_dim=embed_dim)
+        # self.msi_embed = MultiScaleSpatialEmbed(in_bands=msi_bands, embed_dim=embed_dim)
+
+        self.edge_extractor = HighFrequencyEdgeExtractor(in_channels=msi_bands)
+        self.edge_proj = nn.Sequential(
+            nn.Conv2d(msi_bands, embed_dim // 2, kernel_size=3, padding=1),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(embed_dim // 2, embed_dim, kernel_size=1),
+            nn.Sigmoid(),
+        )
         
         # Cross-Attention block to let MSI guide HSI features
         self.cross_attention = LinearJointAttention(embed_dim=embed_dim, num_heads=4)
@@ -237,7 +365,6 @@ class AttentionGuidedBackbone(nn.Module):
             nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
             nn.ReLU(inplace=True),
             CBAMBlock(channels=embed_dim),
-            
             nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
             nn.ReLU(inplace=True),
             CBAMBlock(channels=embed_dim)
@@ -249,15 +376,19 @@ class AttentionGuidedBackbone(nn.Module):
             lr_hsi_up: (B, hsi_bands, H_tgt, W_tgt) -> Upsampled HSI
             hr_msi: (B, msi_bands, H_tgt, W_tgt) -> High-res guidance image
         """
-        # 1. Project both modalities into the shared embedding dimension space
+        # Project both modalities into the shared embedding dimension space
         hsi_features = self.hsi_embed(lr_hsi_up)  # (B, embed_dim, H_tgt, W_tgt)
         msi_features = self.msi_embed(hr_msi)    # (B, embed_dim, H_tgt, W_tgt)
-        
-        # 2. Fuse the modalities via cross-attention (MSI provides spatial/structural context)
+
+        # Edge extraction
+        edge_map = self.edge_extractor(hr_msi)
+        edge_gate = self.edge_proj(edge_map)
+
+        # Fuse the modalities via cross-attention (MSI provides spatial/structural context)
         fused_features = self.cross_attention(hsi_features, msi_features)
         
         # Residual connection to preserve the underlying spectral features
-        fused_features = fused_features + hsi_features
+        fused_features = fused_features + hsi_features + (msi_features * edge_gate)
         
         # 3. Apply CBAM-driven spatial and channel attention blocks
         out_features = self.refinement(fused_features)
@@ -283,7 +414,7 @@ class MultiBandAbundanceDecoder(nn.Module):
     def __init__(self, coord_dim=64, embed_dim=128, hidden_dim=256, num_endmembers=16):
         super().__init__()
         self.mlp = nn.Sequential(
-            nn.Linear(coord_dim + embed_dim, hidden_dim),
+            nn.Linear(coord_dim + embed_dim + 2, hidden_dim),
             nn.ReLU(inplace=True),
             nn.Linear(hidden_dim, hidden_dim),
             nn.ReLU(inplace=True),
@@ -292,18 +423,22 @@ class MultiBandAbundanceDecoder(nn.Module):
             # Output K continuous abundances bounded between 0 and 1 via Softmax or Softplus
             nn.Linear(hidden_dim, num_endmembers)
         )
+        # Temperature material which controls the hardness of edges after being applied to a softmax operation
+        self.temperature = nn.Parameter(torch.tensor(0.5))
 
-    def forward(self, coord_features, spatial_features):
+    def forward(self, coord_features, spatial_features, cell_size_feat):
         """
         Args:
             coord_features: (B, H_tgt, W_tgt, coord_dim)
             spatial_features: (B, H_tgt, W_tgt, embed_dim)
+            cell_size_feat: (B, H_tgt, W_tgt, 2)
         """
-        x = torch.cat([coord_features, spatial_features], dim=-1)
-        abundances = self.mlp(x)
+        x = torch.cat([coord_features, spatial_features, cell_size_feat], dim=-1)
+        logits = self.mlp(x)
         
         # Enforce physical constraints of spectral unmixing: Non-negativity and Sum-To-One (ANC/ASC)
-        return F.softmax(abundances, dim=-1)
+        abundances = F.softmax(logits / torch.clamp(self.temperature, min=0.1), dim=-1)
+        return abundances
 
 
 class LinearJointUnmixingModule(nn.Module):
@@ -686,7 +821,7 @@ class UnsupervisedUnmixingINRNet(UnmixingINRNet):
             if targets is None:
                 metrics = {
                     "PSNR(PAN)": compute_psnr_torch(msi_reconstructed, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
-                    "PSNR(HSI)": compute_psnr_torch(hsi_reconstructed, input_hsi, upsampling_ratio=self.upsample_steps ** 2, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(hsi_reconstructed, input_hsi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
                     "SSIM": compute_ssim_torch(msi_reconstructed, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
                     "SAM": compute_sam_torch(hsi_reconstructed, input_hsi)
                 }
@@ -809,7 +944,6 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
 
         # --- PHASE 2: CONTINUOUS SPATIAL BACKBONE ---
         lr_hsi_up = F.interpolate(lr_hsi, size=(H_tgt, W_tgt), mode='bicubic', align_corners=True)
-
         feat_map = self.spatial_backbone(lr_hsi_up, hr_msi)
         
         # --- PHASE 3: LTE COORDINATE EMBEDDING ---
@@ -817,11 +951,11 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
         grid_coords = get_coordinate_grid(H_tgt, W_tgt, device=lr_hsi.device).unsqueeze(0).repeat(B, 1, 1, 1) # (B, H_tgt, W_tgt, 2)
         
         # Calculate coordinate offsets relative to cell sizes for the LTE localized space mapping
-        cell_size = torch.tensor([2.0 / W_tgt, 2.0 / H_tgt], device=lr_hsi.device).view(1, 1, 1, 2)
-        coords_offset = (grid_coords % cell_size) - (cell_size / 2.0)
+        cell_size = torch.tensor([2.0 / W_tgt, 2.0 / H_tgt], device=lr_hsi.device).view(1, 1, 1, 2).repeat(B, H_tgt, W_tgt, 1)
+        # coords_offset = (grid_coords % cell_size) - (cell_size / 2.0)
         
         # Transform offsets via LTE texture function
-        coord_features = self.lte(coords_offset) # (B, H_tgt, W_tgt, coord_dim)
+        coord_features = self.lte(grid_coords) # (B, H_tgt, W_tgt, coord_dim)
         
         # --- PHASE 4: IMPLICIT ABUNDANCE ESTIMATION ---
         # Permute spatial features to align with the coordinate grids
@@ -831,7 +965,7 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
         
         # Abundances are evaluated for all target grid pixels simultaneously
         # abundances = self.decoder(coords_offset, cell_size, spatial_features, edge_density) # (B, H_tgt, W_tgt, K)
-        abundances = self.decoder(coord_features, spatial_features) # (B, H_tgt, W_tgt, K)
+        abundances = self.decoder(coord_features, spatial_features, cell_size) # (B, H_tgt, W_tgt, K)
         
         # --- PHASE 5: LINEAR SPECTRAL UNMIXING RECONSTRUCTION ---
         # Flatten abundances to (B, H_tgt * W_tgt, K)
@@ -886,34 +1020,39 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
 
         return epoch_stats["Main Loss"], epoch_stats
 
-    def adapt_and_predict(self, lr_hsi, hr_msi, num_steps=50, lr=1e-4, target_shape=None):
-        """Fine-tunes endmember extraction and residual refinement on an unseen validation sample using self-supervised physical consistency (PSF + SRF integration)"""
+    def adapt_and_predict(self, lr_hsi, hr_msi, num_steps=50, lr=5e-4, target_shape=None):
         adapted_model = copy.deepcopy(self)
+        
+        # 1. Set entire model to eval mode first (freezes BatchNorm/Dropout statistics)
         adapted_model.train()
 
-        for param in adapted_model.spatial_backbone.parameters():
+        # 2. Freeze everything by default
+        for param in adapted_model.parameters():
             param.requires_grad = False
-        for param in adapted_model.lte.parameters():
-            param.requires_grad = False
+
+        # 3. Unfreeze only endmember extractor & implicit decoder (avoid residual shortcut)
+        for param in adapted_model.endmember_extractor.parameters():
+            param.requires_grad = True
         for param in adapted_model.decoder.parameters():
-            param.requires_grad = False
+            param.requires_grad = True
 
-        trainable_params = list(adapted_model.endmember_extractor.parameters()) + list(adapted_model.residual_refinement.parameters())
+        trainable_params = [p for p in adapted_model.parameters() if p.requires_grad]
+        optimizer = torch.optim.AdamW(trainable_params, lr=lr, weight_decay=1e-4)
 
-        optimizer = torch.optim.Adam(trainable_params, lr=lr)
-
-        for _ in tqdm(range(num_steps), desc="Adapting model on validation sample..."):
+        for _ in range(num_steps):
             optimizer.zero_grad()
 
+            # Forward pass in eval mode for backbone stability
             pred_hsi = adapted_model(lr_hsi, hr_msi, target_shape=target_shape)
 
+            # Compute physical consistency loss
             loss, _ = adapted_model.loss(pred_hsi, targets=None, input_hsi=lr_hsi, input_msi=hr_msi)
 
             loss.backward()
+            torch.nn.utils.clip_grad_norm_(trainable_params, max_norm=1.0)
             optimizer.step()
 
-        adapted_model.eval()
-
+        # Final forward pass
         with torch.no_grad():
             pred_hsi = adapted_model(lr_hsi, hr_msi, target_shape=target_shape)
 
@@ -923,7 +1062,7 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
     def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None, adapt: bool = False) -> torch.Tensor:
         self.eval()
         if adapt:
-            return self.adapt_and_predict(hsi, msi, num_steps=50, lr=1e-4)
+            return self.adapt_and_predict(hsi, msi, num_steps=50, lr=1e-3)
         else:
             with torch.no_grad():
                 return self(hsi, msi)

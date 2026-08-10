@@ -1,5 +1,7 @@
 """Bicubic interpolation model for pansharpening"""
 
+from typing import override
+
 import torch
 import torch.nn.functional as F
 from tqdm import tqdm
@@ -16,6 +18,17 @@ class BicubicModel(SuperResolutionModel):
         self.model_cfg = DictConfig({"factor": factor, "name": "bicubic"})
         self.factor = factor
         self._val_dataset_statistics = None
+        self.register_buffer("_dummy", torch.empty(0))
+
+    @property
+    def _device(self):
+        return self._dummy.device
+
+    @override
+    def inference(self, lr_hsi: torch.Tensor, pan: torch.Tensor | None = None):
+        with torch.no_grad():
+            hr_hsi = self.forward(lr_hsi, pan)
+        return hr_hsi
 
     def forward(self, lr_hsi: torch.Tensor, pan: torch.Tensor | None = None):
         import torch.nn.functional as F
