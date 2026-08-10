@@ -16,7 +16,7 @@ from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.bicubic import BicubicModel
 from cubert_pansharp.models.hysure import HySure
-from cubert_pansharp.models.inr import UnsupervisedUnmixingINRNetV2
+from cubert_pansharp.models.inr import UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components, filtered_qnr_components, filtered_regression_qnr_components, regression_qnr_components
 from cubert_pansharp.utils.device import load_device
 
@@ -116,6 +116,10 @@ if __name__ == "__main__":
             elif isinstance(model, UnsupervisedUnmixingINRNetV2):
                 print("Inference with test adaptation")
                 pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
+            elif isinstance(model, UnsupervisedUnmixingINRNetV3):
+                print("Inference with test adaptation")
+                sample_id = batch["sample_id"]
+                pred_hsi = model.inference(lr_hsi, hr_msi, sample_id, adapt=True)
             else:
                 pred_hsi = model.inference(lr_hsi, hr_msi)
 

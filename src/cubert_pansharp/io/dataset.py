@@ -78,6 +78,7 @@ class SuperResolutionDataset(Dataset):
         n_bands = input_hsi.shape[0]
 
         batch = {
+            "sample_id": file_path.absolute().as_posix().replace(".", "_").replace("/", "_"),
             "lr_hsi": input_hsi,
             "hr_msi": input_msi,
         }

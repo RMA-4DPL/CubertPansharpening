@@ -649,7 +649,7 @@ class UnmixingINRNet(SuperResolutionModel):
 
         return epoch_stats
 
-    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> dict:
+    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0, **kwargs) -> dict:
         self.eval()
 
         self._compute_val_statistics(dataloader)
@@ -985,6 +985,7 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
         
         return predicted_hsi
 
+    @override
     def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0, adapt: bool = False) -> dict:
         self.eval()
 
@@ -1031,6 +1032,8 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
             param.requires_grad = False
 
         # 3. Unfreeze only endmember extractor & implicit decoder (avoid residual shortcut)
+        for param in adapted_model.spatial_backbone.parameters():
+            param.requires_grad = True
         for param in adapted_model.endmember_extractor.parameters():
             param.requires_grad = True
         for param in adapted_model.decoder.parameters():
@@ -1066,4 +1069,390 @@ class UnsupervisedUnmixingINRNetV2(UnsupervisedUnmixingINRNet):
         else:
             with torch.no_grad():
                 return self(hsi, msi)
+
+
+class InstanceInvariantSpatialBackbone(nn.Module):
+    """
+    Spatial backbone using Instance Normalization to strip site-specific style/contrast variations.
+    """
+    def __init__(self, hsi_bands=164, msi_bands=1, embed_dim=128):
+        super().__init__()
+        in_channels = hsi_bands + msi_bands
+        self.stem = nn.Sequential(
+            nn.Conv2d(in_channels, embed_dim, kernel_size=3, padding=1),
+            nn.InstanceNorm2d(embed_dim, affine=True),
+            nn.GELU(),
+            nn.Conv2d(embed_dim, embed_dim, kernel_size=3, padding=1),
+            nn.InstanceNorm2d(embed_dim, affine=True),
+            nn.GELU()
+        )
+
+    def forward(self, lr_hsi_up, hr_msi):
+        x = torch.cat([lr_hsi_up, hr_msi], dim=1)
+        return self.stem(x)
+
+
+class EndmemberCache(nn.Module):
+    def __init__(self, num_endmembers=16, num_bands_hsi=164):
+        super().__init__()
+        self.num_endmembers = num_endmembers
+        self.num_bands_hsi = num_bands_hsi
+        # Initialize endmember cache with random values
+        self.endmember_cache = nn.ParameterDict()
+
+    def get_or_init(self, sample_id: str, lr_hsi_single: torch.Tensor) -> nn.Parameter:
+        """
+        Retrieves the cached endmembers for a given sample ID, or initializes them if not present.
+        Args:
+            sample_id: Unique identifier for the input sample (e.g., filename or hash).
+            lr_hsi_single: Single low-res HSI tensor of shape (1, C, H, W) for initialization.
+        Returns:
+            nn.Parameter containing the endmembers of shape (1, C, K).
+        """
+        if sample_id in self.endmember_cache:
+            return self.endmember_cache[sample_id]
+
+        # Initialize from spectral quantiles/pixel samples of this specific scene
+        C, h, w = lr_hsi_single.shape
+        lr_flat = lr_hsi_single.view(C, -1)
+        indices = torch.linspace(0, lr_flat.shape[-1] - 1, steps=self.num_endmembers).long().to(lr_hsi_single.device)
+        
+        # Initial endmember matrix E of shape (1, C, K)
+        E_init = lr_flat[:, indices].unsqueeze(0).clone()
+        
+        # Register as a persistent Parameter in PyTorch module tree
+        param = nn.Parameter(E_init)
+        self.endmember_cache[sample_id] = param
+        return param
+
+    def get_batch_endmembers(self, sample_ids: list[str], lr_hsi_batch: torch.Tensor):
+        """
+        Returns:
+            E_batch_tensor: (B, C, K) non-leaf tensor for forward pass computation graph
+            E_param_list: list of leaf nn.Parameter objects for the optimizer
+        """
+        E_param_list = []
+        for i, sid in enumerate(sample_ids):
+            e_param = self.get_or_init(sid, lr_hsi_batch[i])
+            E_param_list.append(e_param)
+        
+        # Concatenation creates a non-leaf tensor for the forward pass
+        E_batch_tensor = torch.cat(E_param_list, dim=0) # (B, C, K)
+        
+        return E_batch_tensor, E_param_list
+
+
+class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
+    def __init__(
+        self,
+        hsi_bands=164,
+        msi_bands=1,
+        embed_dim=128,
+        num_blocks=4,
+        coord_dim=64,
+        num_endmembers=16,
+        base_omega=30.0,
+        srf_model_path: Path | None = None,
+        psf_model_path: Path | None = None,
+        psf_kernel_size: int = 7,
+        freeze_srf: bool = False,
+        freeze_psf: bool = False,
+        srf_model_type: str = "linear",
+        scale: int = 4,
+    ):
+        super(UnsupervisedUnmixingINRNetV3, self).__init__()
+    
+        self.num_endmembers = num_endmembers
+        self.num_bands_hsi = hsi_bands
+        self.scale = scale
+
+        self.cache = EndmemberCache(num_endmembers=num_endmembers, num_bands_hsi=hsi_bands)
+
+        # 1. Domain-Invariant Spatial Backbone
+        self.spatial_backbone = InstanceInvariantSpatialBackbone(
+            hsi_bands=hsi_bands,
+            msi_bands=msi_bands,
+            embed_dim=embed_dim
+        )
+        
+        # 2. LTE & Implicit Abundance Decoder
+        self.lte = RandomFourierFeatures(in_features=2, mapping_features=coord_dim, scale=base_omega)
+        self.decoder = MultiBandAbundanceDecoder(coord_dim, embed_dim, hidden_dim=256, num_endmembers=num_endmembers)
+        
+        # 3. Observation Models (Physical Forward Operators)
+        if psf_model_path is not None:
+            self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
+        else:
+            self.psf_model = AnisotropicPSFKernel(kernel_size=psf_kernel_size)
+
+        if srf_model_type == "gaussian":
+            self.srf_model = GaussianSRFModel.from_weights(srf_model_path, n_bands=hsi_bands) if srf_model_path else GaussianSRFModel(n_bands=hsi_bands)
+        else:
+            self.srf_model = SRFModel.from_weights(srf_model_path, n_bands=hsi_bands) if srf_model_path else SRFModel(n_bands=hsi_bands)
+
+        if freeze_psf:
+            for param in self.psf_model.parameters():
+                param.requires_grad = False
+
+        if freeze_srf:
+            for param in self.srf_model.parameters():
+                param.requires_grad = False
+
+        self.val_dataset_statistics = None
+
+    def forward(self, lr_hsi, hr_msi, E_latent: torch.Tensor, target_shape=None):
+        """
+        Args:
+            lr_hsi: (B, 164, h, w) Low-res HSI input
+            hr_msi: (B, 1, H, W) High-res Guidance PAN image
+            E_latent: (B, 164, K) Explicit optimizable endmember tensor.
+        """
+        B, _, h_lr, w_lr = lr_hsi.shape
+        H_tgt, W_tgt = target_shape if target_shape is not None else hr_msi.shape[2:]
+
+        # Enforce physical Non-Negativity on Endmembers (ANC)
+        E_bounded = F.relu(E_latent)
+
+        # --- PHASE 1: SPATIAL FEATURE EXTRACTION & COORDINATES ---
+        lr_hsi_up = F.interpolate(lr_hsi, size=(H_tgt, W_tgt), mode='bicubic', align_corners=True)
+        feat_map = self.spatial_backbone(lr_hsi_up, hr_msi) # (B, embed_dim, H_tgt, W_tgt)
+        
+        grid_coords = get_coordinate_grid(H_tgt, W_tgt, device=lr_hsi.device).unsqueeze(0).repeat(B, 1, 1, 1)
+        cell_size = torch.tensor([2.0 / W_tgt, 2.0 / H_tgt], device=lr_hsi.device).view(1, 1, 1, 2).repeat(B, H_tgt, W_tgt, 1)
+        coord_features = self.lte(grid_coords)
+
+        # --- PHASE 2: IMPLICIT ABUNDANCE MAPS (ANC + ASC CONSTRAINED) ---
+        spatial_features = feat_map.permute(0, 2, 3, 1) # (B, H_tgt, W_tgt, embed_dim)
+        raw_abundances = self.decoder(coord_features, spatial_features, cell_size) # (B, H_tgt, W_tgt, K)
+        
+        # Softmax guarantees: Abundances >= 0 (ANC) and sum to 1 across endmembers (ASC)
+        abundances = F.softmax(raw_abundances, dim=-1)
+
+        # --- PHASE 3: PHYSICAL RECONSTRUCTION MATRIX MULTIPLICATION ---
+        abundances_flat = abundances.view(B, H_tgt * W_tgt, self.num_endmembers) # (B, N, K)
+        predicted_flat = torch.bmm(E_bounded, abundances_flat.transpose(1, 2)) # (B, 164, N)
+        
+        predicted_hsi = predicted_flat.view(B, self.num_bands_hsi, H_tgt, W_tgt)
+        return predicted_hsi, E_bounded
+
+    def adapt_and_predict(self, lr_hsi, hr_msi, sample_ids, num_steps=150, lr_inr=1e-3, lr_e=5e-3, target_shape=None):
+        """
+        Instance-specific zero-shot adaptation loop on Target Dataset scenes.
+        Optimizes BOTH the spatial INR parameters and instance endmembers E directly.
+        """
+        # Clone model to prevent leakages across validation batches
+        adapted_model = copy.deepcopy(self)
+        adapted_model.train()
+
+        E_param, E_list = adapted_model.cache.get_batch_endmembers(sample_ids, lr_hsi)
+
+        # 2. Exclude cache parameters from the main network parameter set
+        cache_param_ids = {id(p) for p in adapted_model.cache.parameters()}
+        inr_params = [p for p in adapted_model.parameters() if id(p) not in cache_param_ids and p.requires_grad]
+
+        # 3. Instantiate AdamW without parameter overlap
+        optimizer = torch.optim.AdamW([
+            {"params": inr_params, "lr": lr_inr},
+            {"params": E_list, "lr": lr_e}
+        ], weight_decay=1e-4)
+
+        for step in range(num_steps):
+            optimizer.zero_grad()
+
+            pred_hsi, E_bounded = adapted_model(lr_hsi, hr_msi, E_latent=E_param, target_shape=target_shape)
+
+            loss, _ = adapted_model.loss(
+                pred_hsi,
+                None,
+                epoch=step,
+                input_hsi=lr_hsi,
+                input_msi=hr_msi,
+            )
+
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(adapted_model.parameters(), max_norm=1.0)
+            optimizer.step()
+
+        # Final evaluation pass
+        adapted_model.eval()
+        with torch.no_grad():
+            pred_hsi, _ = adapted_model(lr_hsi, hr_msi, E_latent=E_param, target_shape=target_shape)
+
+        return pred_hsi
+
+    def train_epoch(self, optimizer: torch.optim.Optimizer, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> dict:
+        self.train()
+
+        epoch_stats = defaultdict(float)
+
+        for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training Epoch {epoch}"):
+            input_hsi, input_msi, sample_ids = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device), batch["sample_id"]
+
+            E_latent, E_list = self.cache.get_batch_endmembers(sample_ids, input_hsi)  # (B, 164, K)
+            endmember_param_group = {
+                **optimizer.defaults,
+                "params": E_list,
+                "lr": 5e-3,
+            }
+            # Add a second parameter group for the instance endmembers if not already present
+            if len(optimizer.param_groups) == 1:
+                optimizer.add_param_group(endmember_param_group)
+            else:
+                optimizer.param_groups[1] = endmember_param_group
+    
+            target = None
+            if "hr_hsi" in batch:
+                target = batch["hr_hsi"].to(self._device)
+
+            optimizer.zero_grad()
+
+            output, _ = self(input_hsi, input_msi, E_latent=E_latent)
+
+            loss, loss_dict = self.loss(
+                output,
+                target,
+                epoch=epoch,
+                input_hsi=input_hsi,
+                input_msi=input_msi,
+            )
+
+            loss.backward()
+
+            # torch.nn.utils.clip_grad_norm_(self.parameters(), max_norm=1.0)
+            # torch.nn.utils.clip_grad_norm_(E_param_list, max_norm=1.0)
+
+            for key, val in loss_dict.items():
+                epoch_stats[key] += val
+
+            optimizer.step()
+
+            optimizer.param_groups.pop(1)
+
+        for key, val in epoch_stats.items():
+            epoch_stats[key] = epoch_stats[key] / len(dataloader)
+
+        return epoch_stats
+
+    @override
+    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0, adapt: bool = True) -> dict:
+        self.eval()
+
+        self._compute_val_statistics(dataloader)
+        epoch_stats = defaultdict(float)
+
+        for batch in tqdm(dataloader, total=len(dataloader), desc=f"Validating Epoch {epoch}"):
+            input_hsi, input_msi, sample_ids = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device), batch["sample_id"]
+
+            E_latent, E_list = self.cache.get_batch_endmembers(sample_ids, input_hsi)  # (B, 164, K)
+ 
+            target = None
+            if "hr_hsi" in batch:
+                target = batch["hr_hsi"].to(self._device)
+
+            if adapt:
+                output = self.adapt_and_predict(input_hsi, input_msi, sample_ids)
+            else:
+                with torch.no_grad():
+                    output, _ = self(input_hsi, input_msi, E_latent)
+
+            _, loss_dict = self.loss(
+                output,
+                target,
+                epoch=epoch,
+                input_hsi=input_hsi,
+                input_msi=input_msi,
+            )
+
+            for key, val in loss_dict.items():
+                epoch_stats[key] += val
+
+        for key, val in epoch_stats.items():
+            epoch_stats[key] = epoch_stats[key] / len(dataloader)
+
+        return epoch_stats["Main Loss"], epoch_stats
+
+    @override
+    def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None, sample_ids: list[str] = None, adapt: bool = False) -> torch.Tensor:
+        self.eval()
+        if adapt:
+            return self.adapt_and_predict(hsi, msi, sample_ids)
+        else:
+            with torch.no_grad():
+                E_latent, _ = self.cache.get_batch_endmembers(sample_ids, hsi)
+                return self(hsi, msi, E_latent)[0]
+
+    def loss(self, output: torch.Tensor, targets: torch.Tensor | None, epoch:int = 0, **kwargs) -> tuple[torch.Tensor, dict]:
+        """
+        Computes the loss for unsupervised training.
+        Since targets may not be available, we rely on self-supervised or proxy losses.
+        """
+        loss_dict = {}
+
+        input_hsi = kwargs.get("input_hsi", None)
+        input_msi = kwargs.get("input_msi", None)
+
+        hsi_reconstructed = self.psf_model(output, target_size=input_hsi.shape[-2:])
+        msi_reconstructed = self.srf_model(output)
+
+        loss_hsi = F.l1_loss(hsi_reconstructed, input_hsi)
+        loss_sam = compute_sam_torch(hsi_reconstructed, input_hsi)
+        loss_msi = F.l1_loss(msi_reconstructed, input_msi)
+
+        loss = loss_hsi + loss_msi + (0.1 * loss_sam)
+        
+        # If targets are provided, compute supervised loss
+        loss_dict.update({
+            "Loss": loss.item(),
+            "Loss HSI": loss_hsi.item(),
+            "Loss MSI": loss_msi.item(),
+            "SAM": loss_sam.item(),
+        })
+
+        if not self.training:
+            if self.val_dataset_statistics is None:
+                raise RuntimeError("Validation dataset statistics have not been computed.")
             
+            if targets is None:
+                logger.warning(
+                    "No ground truth target provided for validation, we compute the metrics by "
+                    "comparing the outputs spatially degraded by the PSF model to the input HSI. "
+                    "The obtained metrics may not be representative of the actual performance of "
+                    "the model, since the degradation may not be perfect."
+                )
+
+            if targets is None:
+                metrics = {
+                    "PSNR(PAN)": compute_psnr_torch(msi_reconstructed, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "PSNR(HSI)": compute_psnr_torch(hsi_reconstructed, input_hsi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "SSIM": compute_ssim_torch(msi_reconstructed, input_msi, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"]),
+                    "SAM": compute_sam_torch(hsi_reconstructed, input_hsi)
+                }
+            else:
+                metrics = compute_metrics_torch(targets, output, upsampling_ratio=self.scale, max_value=self.val_dataset_statistics["max"], min_value=self.val_dataset_statistics["min"])
+            loss_dict.update(metrics)
+        elif not self.training and targets is None:
+            if self.val_dataset_statistics is None:
+                raise RuntimeError("Validation dataset statistics weren't computed.")
+
+        return loss, loss_dict
+
+    def _compute_val_statistics(self, dataloader: torch.utils.data.DataLoader) -> None:
+        if self.val_dataset_statistics is not None:
+            return
+
+        min_value = torch.inf
+        max_value = -torch.inf
+
+        for batch in tqdm(
+            dataloader, total=len(dataloader), desc="Computing stats on val dataset..."
+        ):
+            if "hr_hsi" in batch:
+                target = batch["hr_hsi"]
+            else:
+                target = batch["lr_hsi"]
+
+            min_value = min(min_value, target.min().item())
+            max_value = max(max_value, target.max().item())
+
+        self.val_dataset_statistics = {"min": min_value, "max": max_value}
+

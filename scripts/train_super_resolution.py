@@ -46,7 +46,7 @@ def main(cfg: DictConfig):
     np.random.seed(cfg.data.seed)
 
     train_dataloader = get_dataloader(
-        Path(cfg.data.root_path),
+        Path(cfg.data.train_root_path),
         cfg.training.batch_size,
         device,
         cfg.data.transform,
@@ -57,7 +57,7 @@ def main(cfg: DictConfig):
         cfg.data.num_workers,
     )
     val_dataloader = get_dataloader(
-        Path(cfg.data.root_path),
+        Path(cfg.data.val_root_path),
         cfg.training.batch_size,
         device,
         cfg.data.transform,

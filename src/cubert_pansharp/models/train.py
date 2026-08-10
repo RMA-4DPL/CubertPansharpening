@@ -114,33 +114,34 @@ def train_superresolution(
 
             results = None
             if val_dataloader is not None:
-                logger.info("Running validation...")
-                _, results = model.validate(val_dataloader, epoch)
+                if cfg.training.validate_interval and (epoch % cfg.training.validate_interval == 0):
+                    logger.info("Running validation...")
+                    _, results = model.validate(val_dataloader, epoch)
 
-                log_message = f"Epoch {epoch+1}/{cfg.training.num_epochs}"
-                for name, value in results.items():
-                    if cfg.wandb.enable:
-                        wandb.log({f"Val/{name}": value}, step=epoch + 1)
-                    log_message += f" | {name} = {value}"
+                    log_message = f"Epoch {epoch+1}/{cfg.training.num_epochs}"
+                    for name, value in results.items():
+                        if cfg.wandb.enable:
+                            wandb.log({f"Val/{name}": value}, step=epoch + 1)
+                        log_message += f" | {name} = {value}"
 
-                logger.info("Validation: " + log_message)
+                    logger.info("Validation: " + log_message)
 
-                scheduler_metric_loss = cfg.scheduler.metric
-                if scheduler_metric_loss not in results:
-                    raise ValueError(
-                        f"Scheduler metric '{cfg.scheduler.metric}' not found in validation metrics. Available metrics: {list(results.keys())}"
-                    )
+                    scheduler_metric_loss = cfg.scheduler.metric
+                    if scheduler_metric_loss not in results:
+                        raise ValueError(
+                            f"Scheduler metric '{cfg.scheduler.metric}' not found in validation metrics. Available metrics: {list(results.keys())}"
+                        )
 
-                if is_metric_better(results[cfg.scheduler.metric], best_metric, cfg.scheduler.metric):
-                    best_metric = results[cfg.scheduler.metric]
-                    model.save(save_folder / "model_best.pth")
-                    logger.info(f"New best model saved with {cfg.scheduler.metric}: {best_metric:.4f}")
+                    if is_metric_better(results[cfg.scheduler.metric], best_metric, cfg.scheduler.metric):
+                        best_metric = results[cfg.scheduler.metric]
+                        model.save(save_folder / "model_best.pth")
+                        logger.info(f"New best model saved with {cfg.scheduler.metric}: {best_metric:.4f}")
 
-                # Generate a visual report
-                if report_fn is not None:
-                    if (epoch % cfg.report.interval_epoch) == 0:
-                        logger.info("Generating visual report on epoch: %d", epoch)
-                        report_fn(save_folder, val_dataloader, model, cfg, epoch)
+                    # Generate a visual report
+                    if report_fn is not None:
+                        if (epoch % cfg.report.interval_epoch) == 0:
+                            logger.info("Generating visual report on epoch: %d", epoch)
+                            report_fn(save_folder, val_dataloader, model, cfg, epoch)
 
             if cfg.scheduler.name == "plateau" and results is not None:
                 scheduler.step(results[cfg.scheduler.metric])

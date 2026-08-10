@@ -37,7 +37,7 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 | MOSSFUSE  | 30.4784   | 0.8950   | 0.0893    | 0.0963   | 0.0613      | 0.8493   |
 | HYSURE    |**39.6014**|**0.9516**|**0.0542** |**0.0616**|**0.0196**   |**0.9202**|
 | RCAM      | 27.8677   | 0.8982   | 0.1480    | 0.1230   | 0.0781      | 0.8090   |
-| INR       |
+| INR       | 28.4224   | 0.9250   | 0.1561    | 0.0660   | 0.0457      | 0.8914   | 
 
 ## Wald protocol full at X2 - Starkow Dataset
 
