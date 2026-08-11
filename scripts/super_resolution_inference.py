@@ -59,11 +59,7 @@ if __name__ == "__main__":
         input_hsi = batch["lr_hsi"]
         input_msi = batch["hr_msi"]
 
-        if "sample_id" in batch:
-            sample_id = batch["sample_id"]
-            output = model.inference(input_hsi, input_msi, sample_id)
-        else:
-            output = model.inference(input_hsi, input_msi)
+        output = model.inference(input_hsi, input_msi)
 
         output = output.squeeze(0).cpu().numpy().transpose(1, 2, 0)
 

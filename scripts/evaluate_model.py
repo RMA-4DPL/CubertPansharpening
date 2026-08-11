@@ -118,8 +118,7 @@ if __name__ == "__main__":
                 pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
             elif isinstance(model, UnsupervisedUnmixingINRNetV3):
                 print("Inference with test adaptation")
-                sample_id = batch["sample_id"]
-                pred_hsi = model.inference(lr_hsi, hr_msi, sample_id, adapt=True)
+                pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
             else:
                 pred_hsi = model.inference(lr_hsi, hr_msi)
 

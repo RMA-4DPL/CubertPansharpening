@@ -3,6 +3,7 @@ from collections import defaultdict
 import math
 import copy
 from typing import override
+import hashlib
 
 import torch
 import torch.nn as nn
@@ -1097,50 +1098,102 @@ class EndmemberCache(nn.Module):
         super().__init__()
         self.num_endmembers = num_endmembers
         self.num_bands_hsi = num_bands_hsi
-        # Initialize endmember cache with random values
         self.endmember_cache = nn.ParameterDict()
 
-    def get_or_init(self, sample_id: str, lr_hsi_single: torch.Tensor) -> nn.Parameter:
+    @staticmethod
+    def compute_hsi_hash(lr_hsi_single: torch.Tensor) -> str:
         """
-        Retrieves the cached endmembers for a given sample ID, or initializes them if not present.
+        Computes a fast, deterministic, cross-platform hash for an input HSI tensor.
+        
         Args:
-            sample_id: Unique identifier for the input sample (e.g., filename or hash).
-            lr_hsi_single: Single low-res HSI tensor of shape (1, C, H, W) for initialization.
+            lr_hsi_single: Tensor of shape (C, H, W) or (1, C, H, W)
         Returns:
-            nn.Parameter containing the endmembers of shape (1, C, K).
+            A clean parameter key string (e.g., 'h_a1b2c3d4e5f67890')
         """
-        if sample_id in self.endmember_cache:
-            return self.endmember_cache[sample_id]
+        if lr_hsi_single.ndim == 4:
+            lr_hsi_single = lr_hsi_single.squeeze(0)
 
-        # Initialize from spectral quantiles/pixel samples of this specific scene
-        C, h, w = lr_hsi_single.shape
-        lr_flat = lr_hsi_single.view(C, -1)
+        C, H, W = lr_hsi_single.shape
+
+        # Sample a 16x16 spatial grid across the image
+        grid_h = torch.linspace(0, H - 1, steps=min(16, H)).long()
+        grid_w = torch.linspace(0, W - 1, steps=min(16, W)).long()
+        subsample = lr_hsi_single[:, grid_h][:, :, grid_w]
+
+        # Per-channel min and max stats
+        ch_mins = lr_hsi_single.amin(dim=(1, 2))
+        ch_maxs = lr_hsi_single.amax(dim=(1, 2))
+
+        # Build compact fingerprint
+        fingerprint = torch.cat([
+            subsample.flatten(),
+            ch_mins,
+            ch_maxs
+        ], dim=0)
+
+        # Quantize floats to 16-bit integers to guarantee cross-platform reproducibility
+        quantized = (fingerprint * 10000.0).to(torch.int32).cpu().numpy()
+
+        hasher = hashlib.sha256(quantized.tobytes())
+        return f"h_{hasher.hexdigest()[:16]}"
+
+    def get_or_init(self, lr_hsi_single: torch.Tensor) -> nn.Parameter:
+        """
+        Retrieves cached endmembers solely based on the image tensor hash.
+        """
+        cache_key = self.compute_hsi_hash(lr_hsi_single)
+
+        if cache_key in self.endmember_cache:
+            return self.endmember_cache[cache_key]
+
+        # Extract initial endmembers from quantile samples
+        lr_single_3d = lr_hsi_single.squeeze(0) if lr_hsi_single.ndim == 4 else lr_hsi_single
+        C, h, w = lr_single_3d.shape
+        
+        lr_flat = lr_single_3d.view(C, -1)
         indices = torch.linspace(0, lr_flat.shape[-1] - 1, steps=self.num_endmembers).long().to(lr_hsi_single.device)
         
-        # Initial endmember matrix E of shape (1, C, K)
-        E_init = lr_flat[:, indices].unsqueeze(0).clone()
+        E_init = lr_flat[:, indices].unsqueeze(0).clone()  # (1, C, K)
         
-        # Register as a persistent Parameter in PyTorch module tree
         param = nn.Parameter(E_init)
-        self.endmember_cache[sample_id] = param
+        self.endmember_cache[cache_key] = param
         return param
 
-    def get_batch_endmembers(self, sample_ids: list[str], lr_hsi_batch: torch.Tensor):
+    def get_batch_endmembers(self, lr_hsi_batch: torch.Tensor):
         """
+        Retrieves/initializes endmembers for a batch of low-res HSI images.
+
+        Args:
+            lr_hsi_batch: Tensor of shape (B, C, H, W)
         Returns:
-            E_batch_tensor: (B, C, K) non-leaf tensor for forward pass computation graph
+            E_batch_tensor: (B, C, K) concatenated tensor for computation graph
             E_param_list: list of leaf nn.Parameter objects for the optimizer
         """
         E_param_list = []
-        for i, sid in enumerate(sample_ids):
-            e_param = self.get_or_init(sid, lr_hsi_batch[i])
+        for i in range(lr_hsi_batch.shape[0]):
+            e_param = self.get_or_init(lr_hsi_batch[i])
             E_param_list.append(e_param)
         
-        # Concatenation creates a non-leaf tensor for the forward pass
-        E_batch_tensor = torch.cat(E_param_list, dim=0) # (B, C, K)
-        
+        E_batch_tensor = torch.cat(E_param_list, dim=0)
         return E_batch_tensor, E_param_list
 
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        """
+        Pre-instantiates cached parameter tensors during state_dict loading.
+        """
+        dict_attr = "endmember_cache" if hasattr(self, "endmember_cache") else "cache"
+        target_dict = getattr(self, dict_attr)
+        sub_prefix = f"{prefix}{dict_attr}."
+
+        for key, tensor in list(state_dict.items()):
+            if key.startswith(sub_prefix):
+                param_key = key[len(sub_prefix):]
+                if param_key not in target_dict:
+                    target_dict[param_key] = nn.Parameter(torch.empty_like(tensor))
+
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
 
 class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
     def __init__(
@@ -1159,27 +1212,36 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         freeze_psf: bool = False,
         srf_model_type: str = "linear",
         scale: int = 4,
+        validate_adapt: bool = False,
     ):
         super(UnsupervisedUnmixingINRNetV3, self).__init__()
     
         self.num_endmembers = num_endmembers
         self.num_bands_hsi = hsi_bands
         self.scale = scale
+        self.validate_adapt = validate_adapt
 
         self.cache = EndmemberCache(num_endmembers=num_endmembers, num_bands_hsi=hsi_bands)
 
-        # 1. Domain-Invariant Spatial Backbone
         self.spatial_backbone = InstanceInvariantSpatialBackbone(
             hsi_bands=hsi_bands,
             msi_bands=msi_bands,
             embed_dim=embed_dim
         )
         
-        # 2. LTE & Implicit Abundance Decoder
         self.lte = RandomFourierFeatures(in_features=2, mapping_features=coord_dim, scale=base_omega)
         self.decoder = MultiBandAbundanceDecoder(coord_dim, embed_dim, hidden_dim=256, num_endmembers=num_endmembers)
+
+        # self.cross_attn_unmix = LinearJointUnmixingModule(
+        #     num_endmembers=num_endmembers,
+        # )
+
+        # self.spatial_backbone = AttentionGuidedBackbone(
+        #     hsi_bands=hsi_bands,
+        #     msi_bands=msi_bands,
+        #     embed_dim=embed_dim
+        # )
         
-        # 3. Observation Models (Physical Forward Operators)
         if psf_model_path is not None:
             self.psf_model = AnisotropicPSFKernel.from_weights(psf_model_path)
         else:
@@ -1229,13 +1291,14 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         abundances = F.softmax(raw_abundances, dim=-1)
 
         # --- PHASE 3: PHYSICAL RECONSTRUCTION MATRIX MULTIPLICATION ---
+        # predicted_flat = self.cross_attn_unmix(E_bounded, abundances.view(B, H_tgt * W_tgt, self.num_endmembers)) # (B, 164, H_tgt * W_tgt)
         abundances_flat = abundances.view(B, H_tgt * W_tgt, self.num_endmembers) # (B, N, K)
         predicted_flat = torch.bmm(E_bounded, abundances_flat.transpose(1, 2)) # (B, 164, N)
         
         predicted_hsi = predicted_flat.view(B, self.num_bands_hsi, H_tgt, W_tgt)
         return predicted_hsi, E_bounded
 
-    def adapt_and_predict(self, lr_hsi, hr_msi, sample_ids, num_steps=150, lr_inr=1e-3, lr_e=5e-3, target_shape=None):
+    def adapt_and_predict(self, lr_hsi, hr_msi, num_steps=150, lr_inr=1e-3, lr_e=5e-3, target_shape=None):
         """
         Instance-specific zero-shot adaptation loop on Target Dataset scenes.
         Optimizes BOTH the spatial INR parameters and instance endmembers E directly.
@@ -1244,7 +1307,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         adapted_model = copy.deepcopy(self)
         adapted_model.train()
 
-        E_param, E_list = adapted_model.cache.get_batch_endmembers(sample_ids, lr_hsi)
+        E_param, E_list = adapted_model.cache.get_batch_endmembers(lr_hsi)
 
         # 2. Exclude cache parameters from the main network parameter set
         cache_param_ids = {id(p) for p in adapted_model.cache.parameters()}
@@ -1286,9 +1349,9 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         epoch_stats = defaultdict(float)
 
         for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training Epoch {epoch}"):
-            input_hsi, input_msi, sample_ids = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device), batch["sample_id"]
+            input_hsi, input_msi = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device)
 
-            E_latent, E_list = self.cache.get_batch_endmembers(sample_ids, input_hsi)  # (B, 164, K)
+            E_latent, E_list = self.cache.get_batch_endmembers(input_hsi)  # (B, 164, K)
             endmember_param_group = {
                 **optimizer.defaults,
                 "params": E_list,
@@ -1334,23 +1397,23 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         return epoch_stats
 
     @override
-    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0, adapt: bool = True) -> dict:
+    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> dict:
         self.eval()
 
         self._compute_val_statistics(dataloader)
         epoch_stats = defaultdict(float)
 
         for batch in tqdm(dataloader, total=len(dataloader), desc=f"Validating Epoch {epoch}"):
-            input_hsi, input_msi, sample_ids = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device), batch["sample_id"]
+            input_hsi, input_msi = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device)
 
-            E_latent, E_list = self.cache.get_batch_endmembers(sample_ids, input_hsi)  # (B, 164, K)
+            E_latent, _ = self.cache.get_batch_endmembers(input_hsi)  # (B, 164, K)
  
             target = None
             if "hr_hsi" in batch:
                 target = batch["hr_hsi"].to(self._device)
 
-            if adapt:
-                output = self.adapt_and_predict(input_hsi, input_msi, sample_ids)
+            if self.validate_adapt:
+                output = self.adapt_and_predict(input_hsi, input_msi)
             else:
                 with torch.no_grad():
                     output, _ = self(input_hsi, input_msi, E_latent)
@@ -1372,13 +1435,13 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         return epoch_stats["Main Loss"], epoch_stats
 
     @override
-    def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None, sample_ids: list[str] = None, adapt: bool = False) -> torch.Tensor:
+    def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None, adapt: bool = False) -> torch.Tensor:
         self.eval()
         if adapt:
-            return self.adapt_and_predict(hsi, msi, sample_ids)
+            return self.adapt_and_predict(hsi, msi)
         else:
             with torch.no_grad():
-                E_latent, _ = self.cache.get_batch_endmembers(sample_ids, hsi)
+                E_latent, _ = self.cache.get_batch_endmembers(hsi)
                 return self(hsi, msi, E_latent)[0]
 
     def loss(self, output: torch.Tensor, targets: torch.Tensor | None, epoch:int = 0, **kwargs) -> tuple[torch.Tensor, dict]:

@@ -202,7 +202,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
                 freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
                 srf_model_type=model_cfg.srf_model_type if hasattr(model_cfg, "srf_model_type") else "gaussian",
-                scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4
+                scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
+                validate_adapt=model_cfg.validate_adapt if hasattr(model_cfg, "validate_adapt") else False
             )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")
