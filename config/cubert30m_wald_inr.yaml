@@ -1,12 +1,12 @@
 model:
-  name: unsupervised_unmixing_inr
+  name: unsupervised_unmixing_inr_v2
   hsi_bands: 164
   msi_bands: 1
   embed_dim: 128
   num_blocks: 2
   coord_dim: 64
-  num_endmembers: 22
-  base_omega: 40.0
+  num_endmembers: 45
+  base_omega: 80.0
   psf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_psf_model_ssim.pth
   srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_srf_model_psnr.pth
   freeze_srf: False
@@ -21,6 +21,7 @@ training:
   num_epochs: 300
   batch_size: 1
   save_interval: 10
+  validate_interval: 10
 scheduler:
   name: "cosine"
   final_lr: 1e-5
@@ -33,9 +34,10 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full/
-  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
-  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
+  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_val_splits.txt
   tile_size: [102, 102]
   num_workers: 4
   shuffle_train: True

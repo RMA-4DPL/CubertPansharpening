@@ -14,7 +14,8 @@ model:
   srf_model_type: linear
   psf_kernel_size: 7
   scale: 4
-  validate_adapt: False
+  validate_adapt: True
+  endmember_init_method: kmeans
 optimizer:
   name: adam
   learning_rate: 1e-3
@@ -36,9 +37,9 @@ report:
   interval_epoch: 10
 data:
   train_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full/
-  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
-  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_val_splits.txt
   tile_size: [102, 102]
   num_workers: 4
   shuffle_train: True

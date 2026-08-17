@@ -4,12 +4,12 @@ model:
   in_channels: 164
   out_features: 512
   hsi_bands: 164
-  hsi_width: 204
-  hsi_height: 204
+  hsi_width: 102
+  hsi_height: 102
   msi_bands: 1
   msi_width: 408
   msi_height: 408
-  upsample_steps: 1
+  upsample_steps: 2
   n_features: 64
   n_dense: 4
   n_rcam: 4
@@ -25,6 +25,7 @@ training:
   num_epochs: 300
   batch_size: 4
   save_interval: 10
+  validate_interval: 10
 scheduler:
   name: cosine
   final_lr: 1e-6
@@ -37,10 +38,11 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full_x2/
-  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
-  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
-  tile_size: [204, 204]
+  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_val_splits.txt
+  tile_size: [102, 102]
   num_workers: 4
   shuffle_train: True
   seed: 2049
@@ -60,4 +62,4 @@ wandb:
 hydra:
   verbose: DEBUG
   run:
-    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}

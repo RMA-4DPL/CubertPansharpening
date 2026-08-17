@@ -1094,10 +1094,11 @@ class InstanceInvariantSpatialBackbone(nn.Module):
 
 
 class EndmemberCache(nn.Module):
-    def __init__(self, num_endmembers=16, num_bands_hsi=164):
+    def __init__(self, num_endmembers=16, num_bands_hsi=164, init_method="quantiles"):
         super().__init__()
         self.num_endmembers = num_endmembers
         self.num_bands_hsi = num_bands_hsi
+        self.init_method = init_method
         self.endmember_cache = nn.ParameterDict()
 
     @staticmethod
@@ -1137,6 +1138,53 @@ class EndmemberCache(nn.Module):
         hasher = hashlib.sha256(quantized.tobytes())
         return f"h_{hasher.hexdigest()[:16]}"
 
+    @classmethod
+    def init_endmembers_kmeans(cls, lr_hsi_single: torch.Tensor, num_endmembers: int) -> torch.Tensor:
+        """
+        Initializes K endmembers using spectral cluster centroids.
+        """
+        C, H, W = lr_hsi_single.shape
+        pixels = lr_hsi_single.view(C, -1).T  # (N, C)
+        
+        # Randomly select K initial seeds
+        seed_ids = torch.randperm(pixels.shape[0])[:num_endmembers]
+        centroids = pixels[seed_ids].clone()  # (K, C)
+        
+        # 5 quick Lloyd iterations on GPU
+        for _ in range(5):
+            dists = torch.cdist(pixels, centroids)  # (N, K)
+            labels = torch.argmin(dists, dim=1)     # (N,)
+            for k in range(num_endmembers):
+                mask = (labels == k)
+                if mask.sum() > 0:
+                    centroids[k] = pixels[mask].mean(dim=0)
+
+        # Return shape (1, C, K)
+        return centroids.T.unsqueeze(0)
+
+    @classmethod
+    def init_endmembers_quantiles(cls, lr_hsi_single: torch.Tensor, num_endmembers: int) -> torch.Tensor:
+        lr_3d = lr_hsi_single.squeeze(0) if lr_hsi_single.ndim == 4 else lr_hsi_single
+        C, H, W = lr_3d.shape
+        lr_flat = lr_3d.view(C, -1)  # (C, N)
+
+        # Select pixels at evenly spaced quantiles of overall brightness/energy
+        # to ensure endmembers cover full range from darkest to brightest material.
+        pixel_energies = torch.norm(lr_flat, dim=0) # (N,)
+        sorted_indices = torch.argsort(pixel_energies)
+
+        # Sample K endmembers evenly from lowest to highest energy pixels
+        sample_positions = torch.linspace(0, lr_flat.shape[-1] - 1, steps=self.num_endmembers).long()
+        selected_pixel_ids = sorted_indices[sample_positions]
+
+        # Extract initial endmembers (1, C, K)
+        E_init = lr_flat[:, selected_pixel_ids].unsqueeze(0).clone()
+        
+        # Enforce initial positive bounds
+        E_init = F.relu(E_init) + 1e-4
+
+        return E_init
+
     def get_or_init(self, lr_hsi_single: torch.Tensor) -> nn.Parameter:
         """
         Retrieves cached endmembers solely based on the image tensor hash.
@@ -1146,15 +1194,15 @@ class EndmemberCache(nn.Module):
         if cache_key in self.endmember_cache:
             return self.endmember_cache[cache_key]
 
-        # Extract initial endmembers from quantile samples
-        lr_single_3d = lr_hsi_single.squeeze(0) if lr_hsi_single.ndim == 4 else lr_hsi_single
-        C, h, w = lr_single_3d.shape
-        
-        lr_flat = lr_single_3d.view(C, -1)
-        indices = torch.linspace(0, lr_flat.shape[-1] - 1, steps=self.num_endmembers).long().to(lr_hsi_single.device)
-        
-        E_init = lr_flat[:, indices].unsqueeze(0).clone()  # (1, C, K)
-        
+        logger.info("Initializing endmembers for new HSI input (cache key: %s)", cache_key)
+
+        if self.init_method == "kmeans":
+            E_init = self.init_endmembers_kmeans(lr_hsi_single, self.num_endmembers)
+        elif self.init_method == "quantiles":
+            E_init = self.init_endmembers_quantiles(lr_hsi_single, self.num_endmembers)
+        else:
+            raise ValueError(f"Unsupported init_method: {self.init_method}. Choose 'kmeans' or 'quantiles'.")
+
         param = nn.Parameter(E_init)
         self.endmember_cache[cache_key] = param
         return param
@@ -1195,6 +1243,27 @@ class EndmemberCache(nn.Module):
             state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
         )
 
+
+def compute_endmember_diversity_loss(E_bounded: torch.Tensor) -> torch.Tensor:
+    """
+    Penalizes high cosine similarity between endmember vectors.
+    E_bounded shape: (B, C, K)
+    """
+    B, C, K = E_bounded.shape
+    # Normalize along spectral dimension C
+    E_norm = F.normalize(E_bounded, p=2, dim=1) # (B, C, K)
+    
+    # Gram matrix of cosine similarities between all endmember pairs
+    # Shape: (B, K, K)
+    cos_sim = torch.bmm(E_norm.transpose(1, 2), E_norm)
+    
+    # Identity matrix to mask self-similarity
+    I = torch.eye(K, device=E_bounded.device).unsqueeze(0)
+    
+    # Penalize off-diagonal elements
+    off_diag_sim = (cos_sim - I).pow(2)
+    return off_diag_sim.mean()
+
 class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
     def __init__(
         self,
@@ -1213,6 +1282,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         srf_model_type: str = "linear",
         scale: int = 4,
         validate_adapt: bool = False,
+        endmember_init_method: str = "quantiles"
     ):
         super(UnsupervisedUnmixingINRNetV3, self).__init__()
     
@@ -1221,7 +1291,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         self.scale = scale
         self.validate_adapt = validate_adapt
 
-        self.cache = EndmemberCache(num_endmembers=num_endmembers, num_bands_hsi=hsi_bands)
+        self.cache = EndmemberCache(num_endmembers=num_endmembers, num_bands_hsi=hsi_bands, init_method=endmember_init_method)
 
         self.spatial_backbone = InstanceInvariantSpatialBackbone(
             hsi_bands=hsi_bands,
@@ -1287,8 +1357,8 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         spatial_features = feat_map.permute(0, 2, 3, 1) # (B, H_tgt, W_tgt, embed_dim)
         raw_abundances = self.decoder(coord_features, spatial_features, cell_size) # (B, H_tgt, W_tgt, K)
         
-        # Softmax guarantees: Abundances >= 0 (ANC) and sum to 1 across endmembers (ASC)
-        abundances = F.softmax(raw_abundances, dim=-1)
+        abundances = F.relu(raw_abundances)
+        abundances = abundances / (abundances.sum(dim=-1, keepdim=True) + 1e-8)  # Normalize to sum to 1
 
         # --- PHASE 3: PHYSICAL RECONSTRUCTION MATRIX MULTIPLICATION ---
         # predicted_flat = self.cross_attn_unmix(E_bounded, abundances.view(B, H_tgt * W_tgt, self.num_endmembers)) # (B, 164, H_tgt * W_tgt)
@@ -1298,7 +1368,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         predicted_hsi = predicted_flat.view(B, self.num_bands_hsi, H_tgt, W_tgt)
         return predicted_hsi, E_bounded
 
-    def adapt_and_predict(self, lr_hsi, hr_msi, num_steps=150, lr_inr=1e-3, lr_e=5e-3, target_shape=None):
+    def adapt_and_predict(self, lr_hsi, hr_msi, num_steps=1000, lr_inr=1e-3, lr_e=5e-2, target_shape=None):
         """
         Instance-specific zero-shot adaptation loop on Target Dataset scenes.
         Optimizes BOTH the spatial INR parameters and instance endmembers E directly.
@@ -1318,6 +1388,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
             {"params": inr_params, "lr": lr_inr},
             {"params": E_list, "lr": lr_e}
         ], weight_decay=1e-4)
+        scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=num_steps, eta_min=1e-5)
 
         for step in range(num_steps):
             optimizer.zero_grad()
@@ -1330,18 +1401,21 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
                 epoch=step,
                 input_hsi=lr_hsi,
                 input_msi=hr_msi,
+                E_bounded=E_bounded
             )
 
             loss.backward()
             torch.nn.utils.clip_grad_norm_(adapted_model.parameters(), max_norm=1.0)
             optimizer.step()
+            scheduler.step()
+            # scheduler.zero_grad()
 
         # Final evaluation pass
         adapted_model.eval()
         with torch.no_grad():
-            pred_hsi, _ = adapted_model(lr_hsi, hr_msi, E_latent=E_param, target_shape=target_shape)
+            pred_hsi, E_bounded = adapted_model(lr_hsi, hr_msi, E_latent=E_param, target_shape=target_shape)
 
-        return pred_hsi
+        return pred_hsi, E_bounded
 
     def train_epoch(self, optimizer: torch.optim.Optimizer, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> dict:
         self.train()
@@ -1352,24 +1426,16 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
             input_hsi, input_msi = batch["lr_hsi"].to(self._device), batch["hr_msi"].to(self._device)
 
             E_latent, E_list = self.cache.get_batch_endmembers(input_hsi)  # (B, 164, K)
-            endmember_param_group = {
-                **optimizer.defaults,
-                "params": E_list,
-                "lr": 5e-3,
-            }
-            # Add a second parameter group for the instance endmembers if not already present
-            if len(optimizer.param_groups) == 1:
-                optimizer.add_param_group(endmember_param_group)
-            else:
-                optimizer.param_groups[1] = endmember_param_group
-    
+            opt_endmembers = torch.optim.AdamW(E_list, lr=5e-3, weight_decay=1e-4)
+                
             target = None
             if "hr_hsi" in batch:
                 target = batch["hr_hsi"].to(self._device)
 
             optimizer.zero_grad()
+            opt_endmembers.zero_grad()
 
-            output, _ = self(input_hsi, input_msi, E_latent=E_latent)
+            output, E_bounded = self(input_hsi, input_msi, E_latent=E_latent)
 
             loss, loss_dict = self.loss(
                 output,
@@ -1377,6 +1443,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
                 epoch=epoch,
                 input_hsi=input_hsi,
                 input_msi=input_msi,
+                E_bounded=E_bounded
             )
 
             loss.backward()
@@ -1388,8 +1455,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
                 epoch_stats[key] += val
 
             optimizer.step()
-
-            optimizer.param_groups.pop(1)
+            opt_endmembers.step()
 
         for key, val in epoch_stats.items():
             epoch_stats[key] = epoch_stats[key] / len(dataloader)
@@ -1413,10 +1479,10 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
                 target = batch["hr_hsi"].to(self._device)
 
             if self.validate_adapt:
-                output = self.adapt_and_predict(input_hsi, input_msi)
+                output, E_bounded = self.adapt_and_predict(input_hsi, input_msi)
             else:
                 with torch.no_grad():
-                    output, _ = self(input_hsi, input_msi, E_latent)
+                    output, E_bounded = self(input_hsi, input_msi, E_latent)
 
             _, loss_dict = self.loss(
                 output,
@@ -1424,6 +1490,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
                 epoch=epoch,
                 input_hsi=input_hsi,
                 input_msi=input_msi,
+                E_bounded=E_bounded,
             )
 
             for key, val in loss_dict.items():
@@ -1438,7 +1505,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
     def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None, adapt: bool = False) -> torch.Tensor:
         self.eval()
         if adapt:
-            return self.adapt_and_predict(hsi, msi)
+            return self.adapt_and_predict(hsi, msi)[0]
         else:
             with torch.no_grad():
                 E_latent, _ = self.cache.get_batch_endmembers(hsi)
@@ -1453,6 +1520,7 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
 
         input_hsi = kwargs.get("input_hsi", None)
         input_msi = kwargs.get("input_msi", None)
+        E_bounded = kwargs.get("E_bounded", None)
 
         hsi_reconstructed = self.psf_model(output, target_size=input_hsi.shape[-2:])
         msi_reconstructed = self.srf_model(output)
@@ -1460,8 +1528,9 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
         loss_hsi = F.l1_loss(hsi_reconstructed, input_hsi)
         loss_sam = compute_sam_torch(hsi_reconstructed, input_hsi)
         loss_msi = F.l1_loss(msi_reconstructed, input_msi)
+        loss_div = compute_endmember_diversity_loss(E_bounded)
 
-        loss = loss_hsi + loss_msi + (0.1 * loss_sam)
+        loss = loss_hsi + loss_msi + (0.1 * loss_sam) + (0.05 * loss_div)
         
         # If targets are provided, compute supervised loss
         loss_dict.update({
@@ -1518,4 +1587,3 @@ class UnsupervisedUnmixingINRNetV3(SuperResolutionModel):
             max_value = max(max_value, target.max().item())
 
         self.val_dataset_statistics = {"min": min_value, "max": max_value}
-

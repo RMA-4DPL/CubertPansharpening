@@ -48,6 +48,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.plrdiff import PLRDiff
         from cubert_pansharp.models.bicubic import BicubicModel
         from cubert_pansharp.models.hysure import HySure
+        from cubert_pansharp.models.gs import GramSchmidtModel
         from cubert_pansharp.models.inr import UnmixingINRNet, UnsupervisedUnmixingINRNet, UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
         
         if hasattr(cfg, "model"):
@@ -203,7 +204,13 @@ class SuperResolutionModel(ABC, nn.Module):
                 freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
                 srf_model_type=model_cfg.srf_model_type if hasattr(model_cfg, "srf_model_type") else "gaussian",
                 scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
-                validate_adapt=model_cfg.validate_adapt if hasattr(model_cfg, "validate_adapt") else False
+                validate_adapt=model_cfg.validate_adapt if hasattr(model_cfg, "validate_adapt") else False,
+                endmember_init_method=model_cfg.endmember_init_method if hasattr(model_cfg, "endmember_init_method") else "quantiles",
+            )
+        elif model_cfg.name.lower() == "gram_schmidt":
+            model = GramSchmidtModel(
+                model_cfg.scale if hasattr(model_cfg, "scale") else 4,
+                model_cfg.eps if hasattr(model_cfg, "eps") else 1e-8,
             )
         else:
             raise ValueError(f"Model {model_cfg.name} not recognized/supported.")

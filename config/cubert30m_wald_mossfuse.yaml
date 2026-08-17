@@ -9,7 +9,7 @@ model:
   srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_srf_model_psnr.pth
   freeze_srf: False
   freeze_psf: False
-  scale: 2
+  scale: 4
 optimizer:
   name: adam
   learning_rate: 1e-3
@@ -17,6 +17,7 @@ training:
   num_epochs: 300
   batch_size: 1
   save_interval: 10
+  validate_interval: 10
 scheduler:
   name: "cosine"
   final_lr: 1e-6
@@ -29,10 +30,11 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_full_x2/
-  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
-  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
-  tile_size: [204, 204]
+  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_full/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_val_splits.txt
+  tile_size: [102, 102]
   num_workers: 4
   shuffle_train: True
   seed: 2049
@@ -50,4 +52,4 @@ wandb:
 hydra:
   verbose: DEBUG
   run:
-    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
+    dir: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
