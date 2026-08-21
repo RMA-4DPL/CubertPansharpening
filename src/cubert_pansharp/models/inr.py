@@ -1144,7 +1144,7 @@ class EndmemberCache(nn.Module):
         Initializes K endmembers using spectral cluster centroids.
         """
         C, H, W = lr_hsi_single.shape
-        pixels = lr_hsi_single.view(C, -1).T  # (N, C)
+        pixels = lr_hsi_single.reshape(C, -1).T  # (N, C)
         
         # Randomly select K initial seeds
         seed_ids = torch.randperm(pixels.shape[0])[:num_endmembers]
@@ -1166,7 +1166,7 @@ class EndmemberCache(nn.Module):
     def init_endmembers_quantiles(cls, lr_hsi_single: torch.Tensor, num_endmembers: int) -> torch.Tensor:
         lr_3d = lr_hsi_single.squeeze(0) if lr_hsi_single.ndim == 4 else lr_hsi_single
         C, H, W = lr_3d.shape
-        lr_flat = lr_3d.view(C, -1)  # (C, N)
+        lr_flat = lr_3d.reshape(C, -1)  # (C, N)
 
         # Select pixels at evenly spaced quantiles of overall brightness/energy
         # to ensure endmembers cover full range from darkest to brightest material.

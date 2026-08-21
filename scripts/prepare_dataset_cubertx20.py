@@ -66,6 +66,7 @@ if __name__ == "__main__":
     parser.add_argument("panchromatic_dir", type=Path, help="Directory containing the panchromatic images")
     parser.add_argument("output_dir", type=Path, help="Directory to save the prepared dataset")
     parser.add_argument("--wald", action="store_true", help="Whether to apply Wald's protocol to generate the low-resolution HSI from the high-resolution HSI.")
+    parser.add_argument("--keep_pan", action="store_true", help="Whether to use the panchromatic image as the input, if not, the hyperspectral image will be used with a SRF model to generate a synthetic PAN.")
     parser.add_argument("--srf_path", default=None,type=Path, help="Path to the pre-trained SRF model weights (necessary for Wald's protocol). If not provided, a default SRF will be used.")
     parser.add_argument("--factor", type=int, default=4, help="Downsampling factor for Wald's protocol. Default is 4.")
 
@@ -77,10 +78,10 @@ if __name__ == "__main__":
     # Create output directory if it doesn't exist
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    # hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
-    # pan_files = sorted(args.panchromatic_dir.glob("*.png"))
-    hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
-    pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
+    hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
+    pan_files = sorted(args.panchromatic_dir.glob("*.png"))
+    # hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
+    # pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
 
     normalization_stats = {}
     train_indices, val_indices = [], []
@@ -94,21 +95,23 @@ if __name__ == "__main__":
     srf_model = SRFModel.from_weights(args.srf_path, n_bands=164).to(device)
 
     for index, (hsi_path, pan_path) in tqdm(enumerate(zip(hsi_files, pan_files)), total=len(hsi_files), desc="Processing images"):
-        if index < 130 or index > (159 * 10):  # Remove more or less initial and final images (drone on the ground)
+        # if index < 130 or index > (159 * 10):  # Remove more or less initial and final images (drone on the ground)
+        #     continue
+        if index < 38 or index > 226:
             continue
 
-        # hyperspectral_data = loadmat(hsi_path)
-        hyperspectral_data = np.load(hsi_path)
+        hyperspectral_data = loadmat(hsi_path)
+        # hyperspectral_data = np.load(hsi_path)
 
-        hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
-        # hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
+        # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
+        hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
         hsi = hsi[2:,2:,:] # Crop to (408, 408, 146) to be divisible by 4 for wald's protocol
 
         # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
 
-        # pan = imread(pan_path).astype(np.float32)
         try:
-            pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
+            pan = imread(pan_path).astype(np.float32)
+            # pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
         except Exception as e:
             print(f"Error loading {pan_path}: {e} skipping this file.")
             continue
@@ -123,16 +126,20 @@ if __name__ == "__main__":
 
         pan_normalized = pan / pan.max()
 
-        if args.wald:
+        if args.wald and not args.keep_pan:
             OUTPUT_PAN_SHAPE = (hsi.shape[0], hsi.shape[1])
             with torch.no_grad():
                 pan_warped = srf_model(torch.from_numpy(hsi_normalized).permute(2, 0, 1).unsqueeze(0).to(device)).squeeze().cpu().numpy()
 
-        else:
+        elif (args.wald and args.keep_pan):
             # Perfrom spatial downsampling of the MSI image
-            pan_normalized = resize(pan_normalized, OUTPUT_PAN_SHAPE, order=2)
+            pan_normalized = resize(pan_normalized, (hsi.shape[0], hsi.shape[1]), order=2)
 
             # Perform spatial alignment
+            pan_warped = warp_pan(pan_normalized, hsi_normalized)
+        else:
+            # Spatial downsampling + alignment on a superior resolution
+            pan_normalized = resize(pan_normalized, OUTPUT_PAN_SHAPE, order=2)
             pan_warped = warp_pan(pan_normalized, hsi_normalized)
 
         output_file = args.output_dir / f"{index}.mat"
