@@ -9,7 +9,7 @@ model:
   srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_srf_model_psnr.pth
   freeze_srf: False
   freeze_psf: False
-  scale: 4
+  scale: 2
 optimizer:
   name: adam
   learning_rate: 1e-3
@@ -30,11 +30,11 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald/
-  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald/
+  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_x2/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_x2/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
   val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
-  tile_size: [102, 102]
+  tile_size: [204, 204]
   num_workers: 4
   shuffle_train: True
   seed: 2049

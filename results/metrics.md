@@ -30,7 +30,7 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 | HYSURE    | 40.5810   | 0.9676   | 0.0353    | 0.0380   | 0.0162   |**0.9464**|
 | RCAM      | 37.8021   | 0.9616   | 0.0499    | 0.0465   | 0.0271   | 0.9276   |
 | MOSSFUSE  |**40.7830**|**0.9754**|**0.0338** |**0.0374**| 0.0305   | 0.9332   |
-| INR       | 33.5074   | 0.9302   | 0.0680    | 0.12130  | err      | 0.7632   |
+| INR       | 33.5074   | 0.9302   | 0.0680    | 0.12130  | inf      | 0.7632   |
 
 ### Wald protocol full at X4 - Storkow Test Split
 
@@ -63,24 +63,30 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
 | --------- | --------- | -------- | --------- | -------- | -------- | -------- |
 
-<!-- 
+ 
 ### Wald protocol partial at X2 - UniBwM Test Split
 
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
 | --------- | --------- | -------- | --------- | -------- | -------- | -------- |
- -->
 
 ### Wald protocol partial at X4 - Storkow Test Split
 
+
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
 | --------- | --------- | -------- | --------- | -------- | -------- | -------- |
+| DAEM      | 21.4781   | 0.7753   | 0.3163    | 0.3353   | 0.1570   | 0.5622   |
+| BICUBIC   | 33.8534   | 0.9088   | 0.0550    | 0.2245   |**0.0267**| 0.7549   |
+| GS        | 32.9052   | 0.9202   | 0.0641    | 0.1186   | 0.0402   | 0.8464   |
+| HYSURE    |**37.4309**|**0.9385**|**0.0529** | 0.1125   | 0.0333   | 0.8582   |
+| RCAM      | 29.4217   | 0.9117   | 0.0751    |**0.0887**| 0.0392   |**0.8757**|
+| MOSSFUSE  | 31.3939   | 0.8836   | 0.1487    | 0.2108   | 0.1295   | 0.6878   |
+| INR       | 28.5711   | 0.8984   | 0.1064    | 0.1196   | 0.0613   | 0.8267   |
 
 
-<!-- ### Wald protocol partial at X2 - Storkow Test Split
+### Wald protocol partial at X2 - Storkow Test Split
 
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
-| --------- | --------- | -------- | --------- | -------- | -------- | -------- | -->
-
+| --------- | --------- | -------- | --------- | -------- | -------- | -------- |
 
 
 ## Genuine super-resolution
