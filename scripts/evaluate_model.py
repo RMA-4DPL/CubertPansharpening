@@ -15,6 +15,7 @@ from tqdm import tqdm
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.bicubic import BicubicModel
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
 from cubert_pansharp.models.hysure import HySure
 from cubert_pansharp.models.inr import UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components, filtered_qnr_components, filtered_regression_qnr_components, regression_qnr_components
@@ -47,6 +48,9 @@ if __name__ == "__main__":
     parser.add_argument("--alpha", type=float, default=1.0, help="QNR exponent alpha")
     parser.add_argument("--beta", type=float, default=1.0, help="QNR exponent beta")
     parser.add_argument("--sigma", type=float, default=None, help="Optional Gaussian filter sigma for filtered QNR")
+    parser.add_argument("--wald", action="store_true", help="Use Wald's protocol for QNR computation (requires HR HSI ground truth)")
+    parser.add_argument("--fallback_psf", type=Path, default=None, help="Path to a standalone PSF model checkpoint, used for degradation when the loaded model has no psf_model attribute (e.g. classical baselines) and --wald is not set")
+    parser.add_argument("--fallback_srf", type=Path, default=None, help="Path to a standalone SRF model checkpoint, used for degradation when the loaded model has no srf_model attribute (e.g. classical baselines) and --wald is not set")
 
     args = parser.parse_args()
 
@@ -65,6 +69,13 @@ if __name__ == "__main__":
     device = load_device(args.gpu_id)
     model = SuperResolutionModel.load(args.model_path).to(device)
     model.eval()
+
+    fallback_psf_model = None
+    if args.fallback_psf is not None:
+        fallback_psf_model = AnisotropicPSFKernel.from_weights(args.fallback_psf).to(device)
+        fallback_psf_model.eval()
+
+    fallback_srf_model = None  # lazily built once the number of HSI bands is known from the first batch
 
     dataloader = get_dataloader(
         root_dir=args.data_path,
@@ -105,7 +116,7 @@ if __name__ == "__main__":
             hr_msi = batch["hr_msi"].to(device)
 
             hr_hsi = None
-            if "hr_hsi" in batch:
+            if args.wald and "hr_hsi" in batch:
                 hr_hsi = batch["hr_hsi"].to(device)
 
             if isinstance(model, BicubicModel):
@@ -121,6 +132,8 @@ if __name__ == "__main__":
                 pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
             else:
                 pred_hsi = model.inference(lr_hsi, hr_msi)
+
+            pred_hsi = pred_hsi.to(dtype=lr_hsi.dtype)
 
             with torch.no_grad():
                 spectral_sums, spatial_sums = None, None
@@ -183,14 +196,29 @@ if __name__ == "__main__":
                 mse_score = None
 
                 if hr_hsi is None:
+                    if hasattr(model, "psf_model"):
+                        psf_model = model.psf_model
+                    else:
+                        assert fallback_psf_model is not None, f"{type(model).__name__} has no psf_model; provide --fallback_psf"
+                        psf_model = fallback_psf_model
+
+                    if hasattr(model, "srf_model"):
+                        srf_model = model.srf_model
+                    else:
+                        assert args.fallback_srf is not None, f"{type(model).__name__} has no srf_model; provide --fallback_srf"
+                        if fallback_srf_model is None:
+                            fallback_srf_model = SRFModel.from_weights(args.fallback_srf, n_bands=pred_hsi.shape[1]).to(device)
+                            fallback_srf_model.eval()
+                        srf_model = fallback_srf_model
+
                     # We perfrom degradation spatially to compare spectrally
-                    pred_hsi_lr = model.psf_model(pred_hsi, (lr_hsi.shape[-2], lr_hsi.shape[-1]))
+                    pred_hsi_lr = psf_model(pred_hsi, (lr_hsi.shape[-2], lr_hsi.shape[-1]))
                     # We compute SAM and PSNR
                     psnr_lr = compute_psnr_torch(pred_hsi_lr, lr_hsi, max_value=1.0, min_value=0.0).item()
                     sam_score = compute_sam_torch(pred_hsi_lr, lr_hsi).item()
 
                     # We perform degr adation spectral to compare spatially
-                    pred_hsi_pan = model.srf_model(pred_hsi)
+                    pred_hsi_pan = srf_model(pred_hsi)
                     # We compute PSNR and SSIM
                     psnr_pan = compute_psnr_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()
                     ssim_score = compute_ssim_torch(pred_hsi_pan, hr_msi, max_value=1.0, min_value=0.0).item()

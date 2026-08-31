@@ -31,10 +31,10 @@ report:
   enabled: True
   interval_epoch: 10
 data:
-  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_x2/
-  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_400_wald_x2/
-  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
-  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
+  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_x2/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_400_wald_x2/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_val_splits.txt
   tile_size: [204, 204]
   num_workers: 4
   shuffle_train: True

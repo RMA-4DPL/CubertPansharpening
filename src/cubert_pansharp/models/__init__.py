@@ -50,6 +50,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.hysure import HySure
         from cubert_pansharp.models.gs import GramSchmidtModel
         from cubert_pansharp.models.inr import UnmixingINRNet, UnsupervisedUnmixingINRNet, UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
+        from cubert_pansharp.models.snlrsr import SNLSR
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -78,8 +79,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 msi_bands=model_cfg.msi_bands,
                 msi_width=model_cfg.msi_width,
                 msi_height=model_cfg.msi_height,
-                srf_model_path=Path(model_cfg.srf_model_path),
-                psf_model_path=Path(model_cfg.psf_model_path),
+                srf_model_path=Path(model_cfg.srf_model_path) if hasattr(model_cfg, "srf_model_path") and model_cfg.srf_model_path else None,
+                psf_model_path=Path(model_cfg.psf_model_path) if hasattr(model_cfg, "psf_model_path") and model_cfg.psf_model_path else None,
                 upsample_steps=model_cfg.upsample_steps,
                 n_features=model_cfg.n_features,
                 n_dense=model_cfg.n_dense,
@@ -206,6 +207,16 @@ class SuperResolutionModel(ABC, nn.Module):
                 scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
                 validate_adapt=model_cfg.validate_adapt if hasattr(model_cfg, "validate_adapt") else False,
                 endmember_init_method=model_cfg.endmember_init_method if hasattr(model_cfg, "endmember_init_method") else "quantiles",
+            )
+        elif model_cfg.name.lower() == "snlsr":
+            model = SNLSR(
+                hsi_bands=model_cfg.hsi_bands,
+                scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
+                n_features=model_cfg.n_features if hasattr(model_cfg, "n_features") else 64,
+                n_materials=model_cfg.n_materials if hasattr(model_cfg, "n_materials") else 16,
+                weight_spectral_loss=model_cfg.weight_spectral_loss if hasattr(model_cfg, "weight_spectral_loss") else 0.1,
+                bicubic_skip=model_cfg.bicubic_skip if hasattr(model_cfg, "bicubic_skip") else True,
+                freeze_unmixing=model_cfg.freeze_unmixing if hasattr(model_cfg, "freeze_unmixing") else False,
             )
         elif model_cfg.name.lower() == "gram_schmidt":
             model = GramSchmidtModel(
