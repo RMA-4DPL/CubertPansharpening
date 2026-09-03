@@ -1,6 +1,7 @@
 """Compute baseline QNR metrics over a dataset and export per-batch results to a text file."""
 
 import argparse
+import time
 from pathlib import Path
 
 import matplotlib
@@ -98,6 +99,7 @@ if __name__ == "__main__":
     sam_scores: list[float] = []
     l1_scores: list[float] = []
     mse_scores: list[float] = []
+    inference_ms_scores: list[float] = []
     spectral_sums_all: list[list[float]] = []
     spatial_sums_all: list[list[float]] = []
 
@@ -109,7 +111,7 @@ if __name__ == "__main__":
         f.write(f"# batch_size={args.batch_size}, num_workers={args.num_workers}, window_size={args.window_size}\n")
         f.write(f"# p={args.p}, q={args.q}, alpha={args.alpha}, beta={args.beta}\n")
         f.write(f"# scale_factor={args.scale_factor}\n")
-        f.write("batch_idx\tqnr\td_lambda\td_s\tPSNR(PAN)\tPSNR(HSI)\tSSIM\tSAM\tL1-Loss\tMSE\n")
+        f.write("batch_idx\tqnr\td_lambda\td_s\tPSNR(PAN)\tPSNR(HSI)\tSSIM\tSAM\tL1-Loss\tMSE\tInference(ms)\n")
 
         for batch_idx, batch in tqdm(enumerate(dataloader), total=len(dataloader), desc=f"Computing {args.qnr_type} QNR"):
             lr_hsi = batch["lr_hsi"].to(device)
@@ -118,6 +120,10 @@ if __name__ == "__main__":
             hr_hsi = None
             if args.wald and "hr_hsi" in batch:
                 hr_hsi = batch["hr_hsi"].to(device)
+
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            inference_start_time = time.perf_counter()
 
             if isinstance(model, BicubicModel):
                 with torch.no_grad():
@@ -132,6 +138,10 @@ if __name__ == "__main__":
                 pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
             else:
                 pred_hsi = model.inference(lr_hsi, hr_msi)
+
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
+            inference_ms_value = (time.perf_counter() - inference_start_time) * 1000.0
 
             pred_hsi = pred_hsi.to(dtype=lr_hsi.dtype)
 
@@ -249,13 +259,14 @@ if __name__ == "__main__":
             psnr_pan_scores.append(psnr_pan_value)
             ssim_scores.append(ssim_value)
             sam_scores.append(sam_value)
+            inference_ms_scores.append(inference_ms_value)
 
             if l1_score is not None:
                 l1_scores.append(l1_score)
             if mse_score is not None:
                 mse_scores.append(mse_score)
 
-            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\t{l1_score if l1_score else 0.0:.8f}\t{mse_score if mse_score else 0.0:.8f}\n")
+            f.write(f"{batch_idx}\t{qnr_value:.8f}\t{d_lambda_value:.8f}\t{d_s_value:.8f}\t{psnr_pan_value:.8f}\t{psnr_lr_value:.8f}\t{ssim_value:.8f}\t{sam_value:.8f}\t{l1_score if l1_score else 0.0:.8f}\t{mse_score if mse_score else 0.0:.8f}\t{inference_ms_value:.4f}\n")
 
         if qnr_scores:
             mean_qnr = sum(qnr_scores) / len(qnr_scores)
@@ -268,9 +279,10 @@ if __name__ == "__main__":
             mean_sam = sum(sam_scores) / len(sam_scores)
             mean_l1 = sum(l1_scores) / len(l1_scores) if l1_scores else None
             mean_mse = sum(mse_scores) / len(mse_scores) if mse_scores else None
+            mean_inference_ms = sum(inference_ms_scores) / len(inference_ms_scores)
 
             f.write("\n")
-            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\t{mean_l1 if mean_l1 is not None else 0.0:.8f}\t{mean_mse if mean_mse is not None else 0.0:.8f}\n")
+            f.write(f"mean\t{mean_qnr:.8f}\t{mean_d_lambda:.8f}\t{mean_d_s:.8f}\t{mean_psnr_pan:.8f}\t{mean_psnr_lr:.8f}\t{mean_ssim:.8f}\t{mean_sam:.8f}\t{mean_l1 if mean_l1 is not None else 0.0:.8f}\t{mean_mse if mean_mse is not None else 0.0:.8f}\t{mean_inference_ms:.4f}\n")
 
     if qnr_scores:
         metric_distributions = [
@@ -283,6 +295,7 @@ if __name__ == "__main__":
             ("SAM [rad]", np.asarray(sam_scores, dtype=float), "tab:gray"),
             ("L1 Loss", np.asarray(l1_scores, dtype=float), "tab:olive"),
             ("MSE", np.asarray(mse_scores, dtype=float), "tab:cyan"),
+            ("Inference Time [ms]", np.asarray(inference_ms_scores, dtype=float), "tab:pink"),
         ]
 
         n_metrics = len(metric_distributions)

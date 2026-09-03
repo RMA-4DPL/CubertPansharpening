@@ -1,0 +1,193 @@
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=2.4cm]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage{amsmath,amssymb}
+\usepackage{xcolor}
+\usepackage{titlesec}
+\usepackage{enumitem}
+\usepackage{tcolorbox}
+\usepackage{tikz}
+\usepackage{hyperref}
+
+\definecolor{accent}{HTML}{2B6777}
+\definecolor{accentlight}{HTML}{E8F1F2}
+\definecolor{textgray}{HTML}{3A3A3A}
+
+\tcbuselibrary{skins}
+
+\color{textgray}
+
+\titleformat{\section}
+  {\color{accent}\Large\bfseries}{\thesection}{0.5em}{}
+\titleformat{\subsection}
+  {\color{accent}\large\bfseries}{\thesubsection}{0.5em}{}
+\titlespacing*{\section}{0pt}{1.4em}{0.6em}
+
+\newtcolorbox{keybox}[1][]{
+  colback=accentlight, colframe=accent, boxrule=0.6pt, arc=2pt,
+  left=8pt, right=8pt, top=6pt, bottom=6pt, #1
+}
+
+\hypersetup{colorlinks=true, linkcolor=accent, urlcolor=accent, citecolor=accent}
+
+\newcommand{\R}{\mathbb{R}}
+
+\title{\color{accent}\textbf{SVD, VCA \& FCLS}\\[0.3em]
+  {\Large\normalfont\color{textgray} The math behind the rank-16 unmixing baselines}}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-2.5em}
+
+\noindent
+\texttt{SNLSR}'s decoder is a single linear layer: a fixed rank-16 map from abundances to
+spectra. To check whether its $\sim$36\,dB reconstruction plateau is a hard ceiling or just an
+undertrained encoder, \texttt{25\_unmixing\_rank16\_baseline.ipynb} compares it against three
+classical, non-learned baselines. This note explains the math behind each.
+
+\section*{Setup: the linear mixing model}
+\vspace{-0.3em}
+Every method below assumes each pixel spectrum $y \in \R^B$ ($B{=}164$ bands) is a combination of
+$K$ endmember spectra, the columns of $M \in \R^{B \times K}$, weighted by abundances $a \in \R^K$:
+\[
+  y \;\approx\; Ma
+\]
+The three methods differ only in \emph{what they let $M$ and $a$ be}.
+
+\section{SVD --- Singular Value Decomposition}
+
+For a data matrix $X \in \R^{B \times N}$ (one pixel spectrum per column), the SVD factorizes
+\[
+  X = U\,\Sigma\,V^{T},
+\]
+where $U \in \R^{B\times r}$ has orthonormal columns (spectral directions), $\Sigma$ is diagonal
+with singular values $\sigma_1 \ge \sigma_2 \ge \dots \ge 0$ (how much variance each direction
+explains), and each column of $V^{T}$ gives a pixel's coordinates in that basis.
+
+\subsection*{Truncated SVD is the best possible rank-$K$ decoder}
+Keep only the top $K$ columns, $U_K \in \R^{B \times K}$. The Eckart--Young--Mirsky theorem states
+that $X_K = U_K U_K^{T} X$ is the \emph{provably closest} rank-$K$ matrix to $X$ in Euclidean norm
+--- nothing else of rank $K$ does better.
+
+\begin{keybox}
+\textbf{Why this is a hard ceiling.} For one pixel $y$, $\hat y = U_K U_K^{T} y$ is the orthogonal
+projection of $y$ onto $\mathrm{span}(U_K)$: the closest point to $y$ in that subspace. It is also
+the closed-form solution of
+\[
+  \min_{a \in \R^K} \; \lVert y - U_K a \rVert^2
+  \quad\Longrightarrow\quad
+  a^\star = U_K^{T} y
+\]
+(the normal equations collapse trivially since $U_K^{T}U_K = I$). This is the \emph{exact}
+unconstrained analogue of a bias-free linear decoder $y \approx Ma$ with $M = U_K$: no choice of
+$M$ or $a$ --- learned or not --- can reconstruct better than this, for a fixed rank $K$.
+\end{keybox}
+
+\subsection*{Uncentered vs.\ centered (PCA)}
+The baseline above is \emph{uncentered}: vectors measured from the origin, matching a bias-free
+decoder exactly. Classical PCA instead centers first: subtract the mean spectrum $\mu$, run SVD on
+$X-\mu$, and reconstruct as
+\[
+  \hat y \;=\; \mu \;+\; U_K U_K^{T}(y-\mu).
+\]
+That extra $\mu$ is an implicit bias term a bias-free decoder does not have --- useful as a
+familiar reference, but not decoder-exact.
+
+\section{VCA --- Vertex Component Analysis}
+
+VCA \emph{finds} the endmember matrix $M$, under the linear mixing model with the two physical
+constraints:
+\[
+  y = Ma, \qquad a \ge 0 \ \text{(ANC)}, \qquad \mathbf{1}^{T}a = 1 \ \text{(ASC)}.
+\]
+Geometrically, ASC + ANC means every pixel lies \emph{inside} a $(K{-}1)$-dimensional simplex
+whose \textbf{vertices are the endmembers}. VCA relies on the \emph{pure-pixel assumption}: for
+each material, at least one pixel in the scene sits at (or very near) a vertex.
+
+\begin{center}
+\begin{tikzpicture}[scale=1.55]
+  \coordinate (A) at (0,0);
+  \coordinate (B) at (2.4,0);
+  \coordinate (C) at (1.0,1.9);
+  \draw[thick, accent] (A)--(B)--(C)--cycle;
+  \fill[accentlight] (A)--(B)--(C)--cycle;
+  \draw[thick, accent] (A)--(B)--(C)--cycle;
+  \foreach \p/\lab/\pos in {A/endmember 1/left, B/endmember 2/right, C/endmember 3/above}{
+    \fill[accent] (\p) circle (2pt);
+    \node[\pos, accent, font=\small\bfseries] at (\p) {\lab};
+  }
+  \foreach \x/\y in {1.1/0.55, 1.45/0.85, 0.85/0.95, 1.6/0.5}{
+    \fill[textgray] (\x,\y) circle (1.1pt);
+  }
+  \node[textgray, font=\scriptsize] at (1.55,0.25) {mixed pixels (inside)};
+\end{tikzpicture}
+\end{center}
+
+\subsection*{Why a random projection finds a vertex}
+A basic fact of convex geometry: \emph{a linear functional maximized over a convex polytope always
+attains its maximum at a vertex.} So for almost any direction $f$, the pixel with the largest
+$|f^{T}x|$ is (close to) a true endmember.
+
+\begin{keybox}
+\textbf{Algorithm.} Project the data down to $K$ dimensions via SVD (denoise + reduce). Then, for
+$i = 1,\dots,K$:
+\begin{enumerate}[itemsep=2pt, topsep=4pt, leftmargin=1.4em]
+  \item draw a random direction $w$;
+  \item Gram--Schmidt-orthogonalize it against the vertices already found:
+    $f = w - A A^{+} w$;
+  \item project every pixel onto $f$ and keep the one maximizing $|f^{T}x|$ as the new vertex.
+\end{enumerate}
+The $K$ selected \emph{real, observed} pixels become the endmember spectra --- VCA never invents a
+spectrum, it only selects.
+\end{keybox}
+
+\section{FCLS --- Fully Constrained Least Squares}
+
+With $M$ fixed (e.g.\ from VCA), FCLS estimates the abundances of a pixel $y$ under \emph{both}
+physical constraints simultaneously:
+\[
+  \min_{a} \; \lVert y - Ma \rVert^2
+  \quad \text{s.t.} \quad a \ge 0,\quad \mathbf{1}^{T}a = 1.
+\]
+Non-negativity alone is solved by \textbf{NNLS} (the Lawson--Hanson active-set algorithm), but NNLS
+has no notion of the equality constraint. The classical fix (Heinz \& Chang, 2001) folds the
+sum-to-one constraint into an ordinary NNLS problem by \emph{augmenting} the system with one extra
+row of a constant $\delta$:
+\[
+  \tilde M = \begin{bmatrix} M \\ \delta\,\mathbf{1}^{T} \end{bmatrix},
+  \qquad
+  \tilde y = \begin{bmatrix} y \\ \delta \end{bmatrix},
+  \qquad
+  \min_{a \ge 0} \; \lVert \tilde y - \tilde M a \rVert^2 .
+\]
+
+\subsection*{Why it works}
+Expanding the augmented objective splits it back into two recognizable terms:
+\[
+  \lVert \tilde y - \tilde M a \rVert^2
+  \;=\;
+  \underbrace{\lVert y - Ma \rVert^2}_{\text{reconstruction error}}
+  \;+\;
+  \delta^{2}\underbrace{\Big(1 - \textstyle\sum_k a_k\Big)^{2}}_{\text{sum-to-one penalty}}.
+\]
+
+\begin{keybox}
+\textbf{Reading the formula.} It is the original least-squares error \emph{plus} a penalty for
+$\sum_k a_k$ drifting from 1, weighted by $\delta^2$. As $\delta \to \infty$ the penalty dominates
+and $\sum_k a_k \to 1$ becomes exact; for finite $\delta$ it is a soft, Tikhonov-style relaxation
+--- a small trade-off between fitting $y$ and honoring the constraint. This is what lets a plain
+NNLS solver stand in for a full constrained QP.
+\end{keybox}
+
+\section*{How the three fit together}
+SVD gives the \emph{unconstrained} rank-16 ceiling (any real-valued $a$ allowed). VCA finds
+physically plausible endmembers. FCLS finds the best abundances for those endmembers under the
+\emph{same} ANC/ASC constraints a ReLU+Softmax encoder imposes --- making VCA+FCLS the fair,
+non-learned stand-in for ``the best a constrained rank-16 unmixing model could possibly achieve.''
+
+\end{document}

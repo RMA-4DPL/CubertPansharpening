@@ -358,6 +358,7 @@ def regression_qnr_components(
     window_size: int = 11,
     eps: float = 1e-10,
     return_sums: bool = False,
+    n_jobs: int = 8
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     """Compute baseline QNR and its components (D_lambda, D_S)."""
     if output_hsi.ndim != 4 or input_hsi.ndim != 4 or input_pan.ndim != 4:
@@ -380,7 +381,7 @@ def regression_qnr_components(
 
     gains, offsets = [], []
     for i in range(results.shape[0]):
-        model = LinearRegression()
+        model = LinearRegression(n_jobs=8)
         model.fit(input_values.T, results[i])
         gains.append(model.coef_)
         offsets.append(model.intercept_)

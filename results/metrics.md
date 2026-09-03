@@ -58,8 +58,58 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 
 ## Wald protocol with real auxiliary image
 
+
 ### Wald protocol partial at X4 - UniBwM Test Split
 
+| Model | PSNR (PAN) [dB] $(\uparrow)$ | PSNR (HSI) [dB] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM [rad] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$ | Inference [ms] $(\downarrow)$ |
+| -------- | ----------- | ----------- | ---------- | ---------- | ---------- | ---------- | ---------- | --------- |
+| DAEM     | 29.6990     | 23.9116     | 0.9407     | 0.1723     | 0.3497     | 0.1503     | 0.5619     | 28.42     |
+| BICUBIC  | 22.0191     | 35.4137     | 0.6440     | 0.0316     | 0.2315     | **0.0314** | 0.7463     | **0.65**  |
+| GS       | 24.6643     | 31.8785     | 0.9405     | 0.0353     | 0.2651     | 0.0675     | 0.7031     | 1840.59   |
+| HYSURE   | 23.6484     | **41.0373** | 0.9396     | **0.0252** | 0.2169     | 0.0534     | 0.7500     | 366612.10 |
+| RCAM     | **64.2137** | 26.0029     | **0.9998** | 0.0553     | 0.2033     | 0.0531     | 0.7547     | 54.33     |
+| MOSSFUSE | 58.5272     | 32.9329     | 0.9996     | 0.0990     | **0.1160** | 0.0601     | **0.8341** | 106.75    |
+| INR      | 31.6371     | 27.5736     | 0.9388     | 0.0912     | 0.2403     | 0.1522     | 0.6686     | 71426.03  |
+
+
+### Wald protocol partial at X2 - UniBwM Test Split
+
+| Model | PSNR (PAN) [dB] $(\uparrow)$ | PSNR (HSI) [dB] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM [rad] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$ | Inference [ms] $(\downarrow)$ |
+| -------- | ----------- | ----------- | ---------- | ---------- | ---------- | ---------- | ---------- | --------- |
+| DAEM     | 29.4230     | 23.9070     | 0.9382     | 0.1723     | 0.3543     | 0.1511     | 0.5673     | 30.74     |
+| BICUBIC  | 22.5840     | 38.9776     | 0.7276     | 0.0241     | **0.1002** | **0.0161** | **0.8853** | **0.66**  |
+| GS       | 24.6458     | 32.3064     | 0.9404     | 0.0274     | 0.2777     | 0.0770     | 0.6891     | 1796.24   |
+| HYSURE   | 23.4966     | **41.6805** | 0.9336     | **0.0222** | 0.2056     | 0.0440     | 0.7846     | 218978.03 |
+| RCAM     | **62.9353** | 30.4983     | **0.9997** | 0.0728     | 0.1689     | 0.0484     | 0.7944     | 51.70     |
+| MOSSFUSE | 55.6898     | 33.0207     | 0.9990     | 0.0955     | 0.1807     | 0.0939     | 0.7464     | 117.10    |
+| INR      | 31.4241     | 27.7126     | 0.9340     | 0.0956     | 0.2044     | inf        | 0.6540     | 71345.34  |
+
+### Wald protocol partial at X4 - Storkow Test Split
+
+| Model | PSNR (PAN) [dB] $(\uparrow)$ | PSNR (HSI) [dB] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM [rad] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$ | Inference [ms] $(\downarrow)$ |
+| -------- | ----------- | ----------- | ---------- | ---------- | ---------- | ---------- | ---------- | --------- |
+| DAEM     | 32.1857     | 21.8456     | 0.9787     | 0.3140     | 0.3353     | 0.1570     | 0.5622     | 25.55     |
+| BICUBIC  | 17.1243     | 36.2880     | 0.4943     | 0.0350     | 0.2245     | **0.0267** | 0.7549     | **0.63**  |
+| GS       | 18.1758     | 34.7171     | 0.7333     | 0.0433     | 0.1186     | 0.0402     | 0.8464     | 1785.37   |
+| HYSURE   | 17.8643     | **43.5091** | 0.7230     | **0.0315** | 0.1136     | 0.0334     | 0.8571     | 212135.31 |
+| RCAM     | **67.8551** | 30.3926     | **1.0000** | 0.0611     | **0.0887** | 0.0392     | **0.8757** | 52.45     |
+| MOSSFUSE | 62.9675     | 34.9767     | 0.9998     | 0.1128     | 0.2108     | 0.1295     | 0.6878     | 103.45    |
+| INR      | 29.4053     | 29.3702     | 0.9644     | 0.0937     | 0.1192     | 0.0617     | 0.8268     | 70270.37  |
+
+
+### Wald protocol partial at X2 - Storkow Test Split
+
+| Model | PSNR (PAN) [dB] $(\uparrow)$ | PSNR (HSI) [dB] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM [rad] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$ | Inference [ms] $(\downarrow)$ |
+| -------- | ----------- | ----------- | ---------- | ---------- | ---------- | ---------- | ---------- | --------- |
+| DAEM     | 32.2270     | 21.8284     | 0.9791     | 0.3149     | 0.3505     | 0.1629     | 0.5453     | 27.93     |
+| BICUBIC  | 17.4126     | 40.6577     | 0.5599     | **0.0262** | 0.0943     | **0.0172** | **0.8901** | **0.65**  |
+| GS       | 18.1871     | 35.1606     | 0.7347     | 0.0338     | 0.1303     | 0.0443     | 0.8315     | 1779.25   |
+| HYSURE   | 17.8483     | **44.5064** | 0.7216     | 0.0264     | 0.0981     | 0.0253     | 0.8793     | 216535.66 |
+| RCAM     | **67.9776** | 30.7880     | **0.9999** | 0.0573     | 0.0909     | 0.0332     | 0.8790     | 47.10     |
+| MOSSFUSE | 61.1592     | 36.0559     | 0.9998     | 0.1005     | **0.0821** | 0.0570     | 0.8657     | 103.23    |
+| INR      | 29.6958     | 29.3374     | 0.9647     | 0.0943     | 0.1291     | 0.0771     | 0.8036     | 71333.73  |
+
+<!-- 
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
 | --------- | --------- | -------- | --------- | -------- | -------- | -------- |
 | DAEM      | 23.4262   | 0.8188   | 0.1825    | 0.3525   | 0.1505   | 0.5622   |
@@ -69,8 +119,6 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 | RCAM      | 25.1881   | 0.8596   | 0.0729    | 0.2033   | 0.0531   | 0.7547   |
 | MOSSFUSE  | 29.9582   | 0.8988   | 0.1177    |**0.1160**| 0.0601   |**0.8341**|
 | INR       | 26.5011   | 0.8457   | 0.1048    | 0.2403   | 0.1522   | 0.6686   |
-
-### Wald protocol partial at X2 - UniBwM Test Split
 
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
 | --------- | --------- | -------- | --------- | -------- | -------- | -------- |
@@ -82,8 +130,6 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 | MOSSFUSE  | 27.9416   | 0.8186   | 0.1327    | 0.1807   | 0.0939   | 0.7464   |
 | INR       | 26.6192   | 0.8485   | 0.1083    | 0.2044   | inf      | 0.6540   |
 
-### Wald protocol partial at X4 - Storkow Test Split
-
 
 | Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
 | --------- | --------- | -------- | --------- | -------- | -------- | -------- |
@@ -94,12 +140,7 @@ The PSF was set with handpicked paramters and the SRF is the same as the one eva
 | RCAM      | 29.4217   | 0.9117   | 0.0751    |**0.0887**| 0.0392   |**0.8757**|
 | MOSSFUSE  | 31.3939   | 0.8836   | 0.1487    | 0.2108   | 0.1295   | 0.6878   |
 | INR       | 28.5711   | 0.8984   | 0.1064    | 0.1196   | 0.0613   | 0.8267   |
-
-
-### Wald protocol partial at X2 - Storkow Test Split
-
-| Model     | PSNR \[dB\] $(\uparrow)$ | SSIM $(\uparrow)$ | SAM \[rad\] $(\downarrow)$ | $D_s (\downarrow)$ | $D_\lambda (\downarrow)$ | QNR $(\uparrow)$|
-| --------- | --------- | -------- | --------- | -------- | -------- | -------- |
+ -->
 
 
 ## Genuine super-resolution
