@@ -50,6 +50,7 @@ if __name__ == "__main__":
     parser.add_argument("--beta", type=float, default=1.0, help="QNR exponent beta")
     parser.add_argument("--sigma", type=float, default=None, help="Optional Gaussian filter sigma for filtered QNR")
     parser.add_argument("--wald", action="store_true", help="Use Wald's protocol for QNR computation (requires HR HSI ground truth)")
+    parser.add_argument("--no_qnr", action="store_true", help="Skip QNR computation entirely (qnr/d_lambda/d_s left as NaN); useful when only inference time or reference-based metrics matter")
     parser.add_argument("--fallback_psf", type=Path, default=None, help="Path to a standalone PSF model checkpoint, used for degradation when the loaded model has no psf_model attribute (e.g. classical baselines) and --wald is not set")
     parser.add_argument("--fallback_srf", type=Path, default=None, help="Path to a standalone SRF model checkpoint, used for degradation when the loaded model has no srf_model attribute (e.g. classical baselines) and --wald is not set")
 
@@ -147,7 +148,11 @@ if __name__ == "__main__":
 
             with torch.no_grad():
                 spectral_sums, spatial_sums = None, None
-                if args.qnr_type == "baseline":
+                if args.no_qnr:
+                    qnr = torch.tensor(float("nan"))
+                    d_lambda = torch.tensor(float("nan"))
+                    d_s = torch.tensor(float("nan"))
+                elif args.qnr_type == "baseline":
                     qnr, d_lambda, d_s = baseline_qnr_components(
                         pred_hsi,
                         lr_hsi,
@@ -305,12 +310,19 @@ if __name__ == "__main__":
         axes = np.asarray(axes).reshape(-1)
 
         for ax, (name, values, color) in zip(axes, metric_distributions):
-            n_samples = values.size
+            finite_values = values[np.isfinite(values)]
+            n_samples = finite_values.size
+
+            if n_samples == 0:
+                ax.set_title(f"{name} distribution (no finite values)")
+                ax.axis("off")
+                continue
+
             n_bins = min(16, max(8, int(np.sqrt(n_samples))))
 
-            ax.hist(values, bins=n_bins, color=color, alpha=0.75, edgecolor="black", linewidth=0.6)
-            ax.axvline(values.mean(), color="black", linestyle="--", linewidth=1.5, label=f"mean={values.mean():.4f}")
-            ax.axvline(np.median(values), color="gray", linestyle=":", linewidth=1.5, label=f"median={np.median(values):.4f}")
+            ax.hist(finite_values, bins=n_bins, color=color, alpha=0.75, edgecolor="black", linewidth=0.6)
+            ax.axvline(finite_values.mean(), color="black", linestyle="--", linewidth=1.5, label=f"mean={finite_values.mean():.4f}")
+            ax.axvline(np.median(finite_values), color="gray", linestyle=":", linewidth=1.5, label=f"median={np.median(finite_values):.4f}")
             ax.set_title(f"{name} distribution (n={n_samples})")
             ax.set_ylabel("Count")
             ax.grid(True, alpha=0.25)
