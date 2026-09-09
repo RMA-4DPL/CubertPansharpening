@@ -18,7 +18,7 @@ class BicubicModel(SuperResolutionModel):
         self.model_cfg = DictConfig({"factor": factor, "name": "bicubic"})
         self.factor = factor
         self._val_dataset_statistics = None
-        self.register_buffer("_dummy", torch.empty(0))
+        self.register_buffer("_dummy", torch.empty(0), persistent=False)
 
     @property
     def _device(self):

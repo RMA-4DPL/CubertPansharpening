@@ -19,8 +19,8 @@ from cubert_pansharp.models.degradation import AnisotropicPSFKernel, GaussianSRF
 
 CUDA_DEVICE_ID = 0
 
-INPUT_HSI_SHAPE = (408, 408, 146)
-OUTPUT_PAN_SHAPE = (816, 816)
+INPUT_HSI_SHAPE = (410, 410, 146)
+OUTPUT_PAN_SHAPE = (820, 820)
 
 # Only train and val splits.
 VAL_SPLIT = 0.3
@@ -78,10 +78,10 @@ if __name__ == "__main__":
     # Create output directory if it doesn't exist
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
-    pan_files = sorted(args.panchromatic_dir.glob("*.png"))
-    # hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
-    # pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
+    # hsi_files = sorted(args.hyperspectral_dir.glob("*.mat"))
+    # pan_files = sorted(args.panchromatic_dir.glob("*.png"))
+    hsi_files = sorted(args.hyperspectral_dir.glob("*.npy"))
+    pan_files = sorted(args.panchromatic_dir.glob("*.npy"))
 
     normalization_stats = {}
     train_indices, val_indices = [], []
@@ -92,26 +92,32 @@ if __name__ == "__main__":
 
     # Only used for wald's protocol
     psf_model = AnisotropicPSFKernel(kernel_size=7, lambda_1=1.5, lambda_2=1.5, theta=0.0).to(device)
-    srf_model = SRFModel.from_weights(args.srf_path, n_bands=164).to(device)
+
+    if args.wald and args.srf_path is not None:
+        srf_model = SRFModel.from_weights(args.srf_path, n_bands=164).to(device)
+    elif args.wald and args.srf_path is None:
+        raise ValueError("Wald's protocol requires a pre-trained SRF model. Please provide the path to the SRF model weights using --srf_path.")
+    else:
+        srf_model = None
 
     for index, (hsi_path, pan_path) in tqdm(enumerate(zip(hsi_files, pan_files)), total=len(hsi_files), desc="Processing images"):
-        # if index < 130 or index > (159 * 10):  # Remove more or less initial and final images (drone on the ground)
-        #     continue
-        if index < 38 or index > 226:
+        if index < 130 or index > (159 * 10):  # Remove more or less initial and final images (drone on the ground)
             continue
+        # if index < 38 or index > 226:
+        #     continue
 
-        hyperspectral_data = loadmat(hsi_path)
-        # hyperspectral_data = np.load(hsi_path)
+        # hyperspectral_data = loadmat(hsi_path)
+        hyperspectral_data = np.load(hsi_path)
 
-        # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
-        hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
-        hsi = hsi[2:,2:,:] # Crop to (408, 408, 146) to be divisible by 4 for wald's protocol
+        hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
+        # hsi = hyperspectral_data["data"].astype(np.float32)  # shape (410, 410, 146)
 
-        # hsi = hyperspectral_data.astype(np.float32)  # shape (410, 410, 146)
+        if args.wald:
+            hsi = hsi[2:,2:,:] # Crop to (408, 408, 146) to be divisible by 4 for wald's protocol
 
         try:
-            pan = imread(pan_path).astype(np.float32)
-            # pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
+            # pan = imread(pan_path).astype(np.float32)
+            pan = np.load(pan_path).astype(np.float32)  # shape (820, 820)
         except Exception as e:
             print(f"Error loading {pan_path}: {e} skipping this file.")
             continue
