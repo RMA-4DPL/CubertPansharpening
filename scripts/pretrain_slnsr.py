@@ -25,9 +25,10 @@ from tqdm import tqdm
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.utils.device import load_device
 from cubert_pansharp.hysure.core import vca
-from cubert_pansharp.models.snlsr import SNLSR
+from cubert_pansharp.models.snlsr import SNLSR, CalibrationSNLSR
 from cubert_pansharp.models.train import get_scheduler
 from cubert_pansharp.models.metrics import compute_sam_torch, compute_metrics_torch
+from cubert_pansharp.models.calibration import BandAlignmentModel, EdgeExtractor, edge_ncc_loss
 from cubert_pansharp.logging import get_logger
 
 logger = get_logger()
@@ -104,6 +105,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     model_group.add_argument("--encoder_depth", type=int, default=2)
     model_group.add_argument("--encoder_inner_heads", type=int, default=2)
     model_group.add_argument("--encoder_outer_heads", type=int, default=4)
+    model_group.add_argument("--band_alignment_path", type=Path, default=Path.home() / "ssd/UniBwM/cubert_scenario_30m/outputs/band_alignment_model.pth")
+    model_group.add_argument("--band_alignment_poly_degree", type=int, default=3),
+    model_group.add_argument("--weight_edge_ncc_loss", type=float, default=0.1, help="Weight for the edge NCC loss term in the total loss function.")
 
     init_group = parser.add_argument_group("endmember initialization")
     init_group.add_argument("--init_endmembers", action=argparse.BooleanOptionalAction, default=True, help="Initialize the endmember decoder from VCA instead of random init.")
@@ -150,7 +154,7 @@ def main(args: argparse.Namespace) -> None:
     if args.val_splits is None:
         logger.warning("--val_splits not provided: validating on every file under --root_dir (%s).", args.root_dir)
 
-    model = SNLSR(
+    model = CalibrationSNLSR(
         hsi_bands=args.hsi_bands,
         msi_bands=args.msi_bands,
         scale=args.scale,
@@ -169,6 +173,10 @@ def main(args: argparse.Namespace) -> None:
         encoder_depth=args.encoder_depth,
         encoder_inner_heads=args.encoder_inner_heads,
         encoder_outer_heads=args.encoder_outer_heads,
+        band_alignment_poly_degree=args.band_alignment_poly_degree,
+        band_alignment_weights_path=args.band_alignment_path,
+        freeze_band_alignment=True,
+        weight_edge_ncc_loss=args.weight_edge_ncc_loss,
     ).to(device)
 
     # `SuperResolutionModel.save`/`.load` round-trip through `model_cfg` (normally set by the
@@ -227,6 +235,7 @@ def main(args: argparse.Namespace) -> None:
 
                 optimizer.zero_grad()
 
+                lr_hsi = model.band_alignment(lr_hsi)  # Apply band alignment before unmixing
                 abundances = model.spdn(lr_hsi)
                 reconstructed_hsi = model.endmember(abundances)
 
@@ -248,6 +257,7 @@ def main(args: argparse.Namespace) -> None:
                 lr_hsi = batch["lr_hsi"].to(device)
 
                 with torch.no_grad():
+                    lr_hsi = model.band_alignment(lr_hsi)  # Apply band alignment before unmixing
                     abundances = model.spdn(lr_hsi)
                     reconstructed_hsi = model.endmember(abundances)
 

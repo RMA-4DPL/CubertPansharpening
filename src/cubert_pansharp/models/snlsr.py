@@ -38,6 +38,7 @@ and `UnsupervisedUnmixingINRNet` (`inr.py`): the HR-HSI output is degraded back 
 from pathlib import Path
 import math
 from collections import defaultdict
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -47,6 +48,7 @@ from tqdm import tqdm
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch, compute_psnr_torch, compute_ssim_torch
 from cubert_pansharp.models.degradation import SRFModel, AnisotropicPSFKernel
+from cubert_pansharp.models.calibration import BandAlignmentModel, EdgeExtractor, edge_ncc_loss
 from cubert_pansharp.logging import get_logger
 
 logger = get_logger()
@@ -152,84 +154,28 @@ class SSAM(nn.Module):
         return self.fusion(x, spectral_branch, spatial_branch)
 
 
-def _icnr_init(conv: nn.Conv2d, upscale_factor: int) -> None:
-    """ICNR initialization (Aitken et al., "Checkerboard artifact free sub-pixel convolution,"
-    2017) for a conv layer that feeds a `nn.PixelShuffle(upscale_factor)`.
+class BilinearUpsample(nn.Module):
+    """Bilinear-interpolation upsampling followed by a refinement conv -- the same upsampling
+    style `RCAMFusionNetwork`'s `FusionSubnet` uses (`fusion.py`), in place of the sub-pixel
+    convolution (`nn.PixelShuffle`) this module used previously.
 
-    By default, the `upscale_factor**2` output-channel groups that `PixelShuffle` interleaves
-    into one upsampled block start out as independently-random filters, so every sub-pixel
-    position in that block computes an uncorrelated value from the start: a bias gradient
-    descent rarely fully irons out, and the classic root cause of PixelShuffle's periodic
-    "checkerboard" artifact. Here, one filter set is initialized the same way `nn.Conv2d` does by
-    default (Kaiming-uniform, matching `Conv2d.reset_parameters`) and then tiled across all
-    `upscale_factor**2` groups (with the bias zeroed), so the layer starts out exactly equivalent
-    to nearest-neighbor upsampling: every sub-pixel position in a shuffled block is identical
-    until training gives the network a reason to differentiate them.
-    """
-    out_channels, in_channels, kh, kw = conv.weight.shape
-    r2 = upscale_factor ** 2
-    if out_channels % r2 != 0:
-        raise ValueError(f"ICNR init needs out_channels ({out_channels}) divisible by upscale_factor**2 ({r2}).")
-
-    base = torch.empty(out_channels // r2, in_channels, kh, kw)
-    nn.init.kaiming_uniform_(base, a=math.sqrt(5))
-
-    with torch.no_grad():
-        conv.weight.copy_(base.repeat_interleave(r2, dim=0))
-        if conv.bias is not None:
-            nn.init.zeros_(conv.bias)
-
-
-class Blur2d(nn.Module):
-    """A learned depthwise low-pass filter, initialized to a fixed 3x3 binomial blur kernel (the
-    standard anti-aliasing FIR filter used after upsampling in e.g. StyleGAN2) instead of noise.
-
-    Placed immediately after each `nn.PixelShuffle` in `PixelShuffleUpsample`, as a second,
-    complementary safety net to `_icnr_init`: it mops up whatever periodic, sub-pixel-position-
-    dependent structure survives ICNR init and training drift. Starting from a genuine low-pass
-    rather than random weights means training can relax it toward identity if it turns out to be
-    unnecessary for a given channel, instead of first having to fight its way out of noise.
-    """
-
-    def __init__(self, n_features: int):
-        super().__init__()
-        self.conv = nn.Conv2d(n_features, n_features, kernel_size=3, padding=1, groups=n_features, bias=False)
-        kernel = torch.tensor([[1.0, 2.0, 1.0], [2.0, 4.0, 2.0], [1.0, 2.0, 1.0]])
-        kernel = kernel / kernel.sum()
-        with torch.no_grad():
-            self.conv.weight.copy_(kernel.expand(n_features, 1, 3, 3))
-
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.conv(x)
-
-
-class PixelShuffleUpsample(nn.Sequential):
-    """Sub-pixel convolution upsampling, supporting any power-of-two scale or a scale of 3.
-
-    Each stage is ICNR-initialized (`_icnr_init`) and followed by a `Blur2d`, two complementary
-    mitigations for the periodic "checkerboard" artifact sub-pixel convolution is prone to (see
-    their docstrings) -- introduced after observing exactly this kind of fine, high-frequency
-    grid pattern in the super-resolved abundance maps downstream of these layers.
+    That prior PixelShuffle-based upsampling produced a periodic checkerboard/grid pattern in the
+    super-resolved abundance maps once trained against a real (not Wald-simulated) auxiliary PAN;
+    ICNR initialization and a learned low-pass filter after each shuffle (both standard mitigations
+    for that exact artifact) were tried directly on it but didn't fully eliminate the pattern.
+    Bilinear interpolation has no periodic sub-pixel-position structure to begin with, so it can't
+    reproduce that failure mode the same way.
     """
 
     def __init__(self, scale: int, n_features: int):
-        layers = []
-        if scale & (scale - 1) == 0:  # power of two (scale == 1 yields an empty/identity module)
-            for _ in range(int(math.log2(scale))):
-                conv = nn.Conv2d(n_features, 4 * n_features, kernel_size=3, padding=1)
-                _icnr_init(conv, upscale_factor=2)
-                layers.append(conv)
-                layers.append(nn.PixelShuffle(2))
-                layers.append(Blur2d(n_features))
-        elif scale == 3:
-            conv = nn.Conv2d(n_features, 9 * n_features, kernel_size=3, padding=1)
-            _icnr_init(conv, upscale_factor=3)
-            layers.append(conv)
-            layers.append(nn.PixelShuffle(3))
-            layers.append(Blur2d(n_features))
-        else:
-            raise NotImplementedError(f"Unsupported upsampling scale: {scale}. Must be a power of two, or 3.")
-        super().__init__(*layers)
+        super().__init__()
+        self.scale = scale
+        self.refine = nn.Conv2d(n_features, n_features, kernel_size=3, padding=1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        if self.scale > 1:
+            x = F.interpolate(x, scale_factor=self.scale, mode="bilinear", align_corners=False)
+        return self.refine(x)
 
 
 def _upsampling_stage_factors(scale: int) -> list[int]:
@@ -538,7 +484,7 @@ class SNLSR(SuperResolutionModel):
             is_last_stage = stage_idx == len(stage_factors) - 1
             upsample_layers = [
                 nn.Conv2d(n_features * 4, n_features, kernel_size=1),
-                PixelShuffleUpsample(scale=stage_scale, n_features=n_features),
+                BilinearUpsample(scale=stage_scale, n_features=n_features),
             ]
             if is_last_stage:
                 upsample_layers.append(nn.Conv2d(n_features, n_materials, kernel_size=3, padding=1))
@@ -727,3 +673,154 @@ class SNLSR(SuperResolutionModel):
             epoch_stats[key] = val / len(dataloader)
 
         return epoch_stats["Loss"], epoch_stats
+
+
+class CalibrationSNLSR(SNLSR):
+
+    def __init__(
+        self,
+        *args,
+        band_alignment_poly_degree: int = 3,
+        band_alignment_weights_path: Path = None,
+        freeze_band_alignment: bool = False,
+        weight_edge_ncc_loss: float = 0.1,
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+
+        if band_alignment_weights_path is not None:
+            self.band_alignment = BandAlignmentModel.from_weights(
+                band_alignment_weights_path, n_bands=self.hsi_bands, poly_degree=band_alignment_poly_degree,
+            )
+        else:
+            self.band_alignment = BandAlignmentModel(n_bands=self.hsi_bands, poly_degree=band_alignment_poly_degree)
+
+        if freeze_band_alignment:
+            self.band_alignment.requires_grad_(False)
+
+        self.edge_extractor = EdgeExtractor()
+        self.weight_edge_ncc_loss = weight_edge_ncc_loss
+
+        # Only compare bands separated by at least a quarter of the spectrum for the edge-NCC
+        # loss: near-neighbor bands are highly spectrally correlated and barely constrain the
+        # (smooth, wavelength-polynomial) alignment curve's slope, while a genuine chromatic drift
+        # is only clearly visible over a long baseline.
+        margin = self.hsi_bands // 4
+        self._edge_ncc_lower_end = self.hsi_bands // 2 - margin
+        self._edge_ncc_upper_start = self.hsi_bands // 2 + margin
+
+        # Cached by forward(), read by loss() -- same pattern as `_val_dataset_statistics` in the
+        # base `SuperResolutionModel`.
+        self._hsi_aligned = None
+
+    def forward(
+        self,
+        hsi: torch.Tensor,
+        msi: torch.Tensor | None = None,
+        return_abundance: bool = False,
+    ) -> tuple[torch.Tensor, ...]:
+        hsi_aligned = self.band_alignment(hsi)
+        return *super().forward(hsi_aligned, msi, return_abundance=return_abundance), hsi_aligned
+
+    def _compute_edge_ncc_loss(self, hsi_aligned: torch.Tensor) -> torch.Tensor:
+        edges = self.edge_extractor(hsi_aligned)
+        lower = edges[:, : self._edge_ncc_lower_end]
+        upper = edges[:, self._edge_ncc_upper_start :]
+
+        # Resample the long-baseline correspondence every call for stochastic full coverage of
+        # the far band-pair space across training, rather than a single fixed pairing.
+        perm = torch.randperm(upper.shape[1], device=hsi_aligned.device)[: lower.shape[1]]
+        upper_paired = upper[:, perm]
+
+        return edge_ncc_loss(lower, upper_paired)
+
+    def loss(
+        self,
+        outputs: torch.Tensor,
+        inputs: torch.Tensor,
+        reconstructed_inputs: torch.Tensor,
+        input_msi: torch.Tensor,
+        targets: torch.Tensor | None = None,
+        epoch: int = 0,
+        **kwargs,
+    ) -> tuple[torch.Tensor, dict]:
+        hsi_aligned = kwargs.get("hsi_aligned", None)
+        if hsi_aligned is None:
+            raise ValueError(
+                ""
+            )
+
+        loss, loss_dict = super().loss(
+            outputs, hsi_aligned, reconstructed_inputs, input_msi, targets=targets, epoch=epoch, **kwargs,
+        )
+
+        edge_loss = self._compute_edge_ncc_loss(hsi_aligned)
+        loss = loss + self.weight_edge_ncc_loss * edge_loss
+
+        loss_dict["Loss"] = loss.item()
+        loss_dict["Edge NCC Loss (Band Alignment)"] = edge_loss.item()
+
+        return loss, loss_dict
+
+
+    def train_epoch(self, optimizer: torch.optim.Optimizer, dataloader: torch.utils.data.DataLoader, epoch: int = 0) -> dict:
+        self.train()
+
+        epoch_stats = defaultdict(float)
+
+        for batch in tqdm(dataloader, total=len(dataloader), desc=f"Training on epoch {epoch + 1}"):
+            lr_hsi = batch["lr_hsi"].to(self._device)
+            hr_msi = batch["hr_msi"].to(self._device)
+            hr_hsi = batch["hr_hsi"].to(self._device) if "hr_hsi" in batch else None
+
+            optimizer.zero_grad()
+
+            sr_hsi, reconstructed_hsi, hsi_aligned = self(lr_hsi, hr_msi)
+
+            loss, loss_dict = self.loss(sr_hsi, lr_hsi, reconstructed_hsi, hr_msi, targets=hr_hsi, epoch=epoch, hsi_aligned=hsi_aligned)
+            loss.backward()
+
+            for key, val in loss_dict.items():
+                epoch_stats[key] += val
+
+            optimizer.step()
+
+        for key, val in epoch_stats.items():
+            epoch_stats[key] = val / len(dataloader)
+
+        return epoch_stats
+
+    def validate(self, dataloader: torch.utils.data.DataLoader, epoch: int = 0, **kwargs) -> tuple[float, dict]:
+        self.eval()
+
+        self._compute_val_statistics(dataloader)
+
+        epoch_stats = defaultdict(float)
+
+        with torch.no_grad():
+            for batch in tqdm(dataloader, total=len(dataloader), desc=f"Validating on epoch {epoch + 1}"):
+                lr_hsi = batch["lr_hsi"].to(self._device)
+                hr_msi = batch["hr_msi"].to(self._device)
+                hr_hsi = batch["hr_hsi"].to(self._device) if "hr_hsi" in batch else None
+
+                sr_hsi, reconstructed_hsi, hsi_aligned = self(lr_hsi, hr_msi)
+
+                _, loss_dict = self.loss(sr_hsi, lr_hsi, reconstructed_hsi, hr_msi, targets=hr_hsi, epoch=epoch, hsi_aligned=hsi_aligned)
+
+                for key, val in loss_dict.items():
+                    epoch_stats[key] += val
+
+        for key, val in epoch_stats.items():
+            epoch_stats[key] = val / len(dataloader)
+
+        return epoch_stats["Loss"], epoch_stats
+
+    @override
+    def inference(self, hsi: torch.Tensor, msi: torch.Tensor | None = None) -> torch.Tensor:
+        self.eval()
+        with torch.no_grad():
+            hsi = hsi.to(self._device)
+            if msi is not None:
+                msi = msi.to(self._device)
+            output, _, _ = self.forward(hsi, msi)
+        return output

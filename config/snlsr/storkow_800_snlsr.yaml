@@ -24,7 +24,7 @@ optimizer:
   learning_rate: 1e-3
 training:
   num_epochs: 300
-  batch_size: 4
+  batch_size: 2
   save_interval: 10
   validate_interval: 100
 scheduler:
@@ -41,7 +41,7 @@ report:
   validate_interval: 10
 data:
   train_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_800/
-  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_800a/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/data_aligned_800/
   train_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_train_splits.txt
   val_splits: /mnt/userdata/darcou/ssd/UniBwM/scene_1_storkow_2026/subsampled_val_splits.txt
   tile_size: [410, 410]

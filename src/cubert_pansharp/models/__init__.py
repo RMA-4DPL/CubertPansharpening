@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
+from typing import override
 
 import torch
 import torch.nn as nn
@@ -53,7 +54,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.hysure import HySure
         from cubert_pansharp.models.gs import GramSchmidtModel
         from cubert_pansharp.models.inr import UnmixingINRNet, UnsupervisedUnmixingINRNet, UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
-        from cubert_pansharp.models.snlsr import SNLSR
+        from cubert_pansharp.models.snlsr import SNLSR, CalibrationSNLSR
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -232,6 +233,32 @@ class SuperResolutionModel(ABC, nn.Module):
                 encoder_inner_heads=model_cfg.encoder_inner_heads if hasattr(model_cfg, "encoder_inner_heads") else 2,
                 encoder_outer_heads=model_cfg.encoder_outer_heads if hasattr(model_cfg, "encoder_outer_heads") else 4,
                 pretrained_snlsr_path=Path(model_cfg.pretrained_snlsr_path) if model_cfg.get("pretrained_snlsr_path") is not None else None,
+            )
+        elif model_cfg.name.lower() == "calibration_snlsr":
+            model = CalibrationSNLSR(
+                hsi_bands=model_cfg.hsi_bands,
+                msi_bands=model_cfg.msi_bands,
+                scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
+                n_features=model_cfg.n_features if hasattr(model_cfg, "n_features") else 64,
+                n_materials=model_cfg.n_materials if hasattr(model_cfg, "n_materials") else 16,
+                weight_spectral_loss=model_cfg.weight_spectral_loss if hasattr(model_cfg, "weight_spectral_loss") else 0.1,
+                bicubic_skip=model_cfg.bicubic_skip if hasattr(model_cfg, "bicubic_skip") else True,
+                freeze_unmixing=model_cfg.freeze_unmixing if hasattr(model_cfg, "freeze_unmixing") else False,
+                psf_model_path=Path(model_cfg.psf_model_path) if model_cfg.get("psf_model_path") is not None else None,
+                srf_model_path=Path(model_cfg.srf_model_path) if model_cfg.get("srf_model_path") is not None else None,
+                freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
+                freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
+                encoder_patch_size=model_cfg.encoder_patch_size if hasattr(model_cfg, "encoder_patch_size") else 4,
+                encoder_inner_dim=model_cfg.encoder_inner_dim if hasattr(model_cfg, "encoder_inner_dim") else 32,
+                encoder_outer_dim=model_cfg.encoder_outer_dim if hasattr(model_cfg, "encoder_outer_dim") else 128,
+                encoder_depth=model_cfg.encoder_depth if hasattr(model_cfg, "encoder_depth") else 2,
+                encoder_inner_heads=model_cfg.encoder_inner_heads if hasattr(model_cfg, "encoder_inner_heads") else 2,
+                encoder_outer_heads=model_cfg.encoder_outer_heads if hasattr(model_cfg, "encoder_outer_heads") else 4,
+                pretrained_snlsr_path=Path(model_cfg.pretrained_snlsr_path) if model_cfg.get("pretrained_snlsr_path") is not None else None,
+                band_alignment_poly_degree=model_cfg.band_alignment_poly_degree if hasattr(model_cfg, "band_alignment_poly_degree") else 3,
+                band_alignment_weights_path=Path(model_cfg.band_alignment_weights_path) if model_cfg.get("band_alignment_weights_path") is not None else None,
+                freeze_band_alignment=model_cfg.freeze_band_alignment if hasattr(model_cfg, "freeze_band_alignment") else False,
+                weight_edge_ncc_loss=model_cfg.weight_edge_ncc_loss if hasattr(model_cfg, "weight_edge_ncc_loss") else 0.1,
             )
         elif model_cfg.name.lower() == "gram_schmidt":
             model = GramSchmidtModel(

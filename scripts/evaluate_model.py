@@ -19,6 +19,7 @@ from cubert_pansharp.models.bicubic import BicubicModel
 from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
 from cubert_pansharp.models.hysure import HySure
 from cubert_pansharp.models.inr import UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
+from cubert_pansharp.models.snlsr import CalibrationSNLSR
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components, filtered_qnr_components, filtered_regression_qnr_components, regression_qnr_components
 from cubert_pansharp.utils.device import load_device
 
@@ -31,8 +32,8 @@ if __name__ == "__main__":
     parser.add_argument("--data_path", type=Path, required=True, help="Path to dataset root containing .mat files")
     parser.add_argument("--splits_path", type=Path, required=True, help="Path to split file (e.g., val_splits.txt)")
     parser.add_argument("--scale_factor", type=int, default=4, help="Scale factor for pansharpening (default: 4)")
-    parser.add_argument("--qnr_type", choices=["baseline", "filtered", "regression", "filtered+regression"], default="baseline", help="Type of QNR computation to use (default: baseline)")
-    parser.add_argument("--output_txt", type=Path, default=None, help="Output path for results .txt file")
+    parser.add_argument("--qnr_type", choices=["baseline", "filtered", "regression", "filtered+regression"], default="regression", help="Type of QNR computation to use (default: baseline)")
+    parser.add_argument("--output_txt", type=Path, default="None", help="Output path for results .txt file")
     parser.add_argument(
         "--output_png",
         type=Path,
@@ -137,9 +138,13 @@ if __name__ == "__main__":
             elif isinstance(model, UnsupervisedUnmixingINRNetV3):
                 print("Inference with test adaptation")
                 pred_hsi = model.inference(lr_hsi, hr_msi, adapt=True)
-            else:
+            elif isinstance(model, CalibrationSNLSR):
+                print("Inference with band alignment.")
                 pred_hsi = model.inference(lr_hsi, hr_msi)
-
+                # We use the band aligned HSI as reference for QNR computation
+                lr_hsi = model.band_alignment(lr_hsi)
+            else:
+                pred_hsi = model(lr_hsi, hr_msi)
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             inference_ms_value = (time.perf_counter() - inference_start_time) * 1000.0
