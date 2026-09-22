@@ -144,7 +144,7 @@ if __name__ == "__main__":
                 # We use the band aligned HSI as reference for QNR computation
                 lr_hsi = model.band_alignment(lr_hsi)
             else:
-                pred_hsi = model(lr_hsi, hr_msi)
+                pred_hsi = model.inference(lr_hsi, hr_msi)
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
             inference_ms_value = (time.perf_counter() - inference_start_time) * 1000.0

@@ -48,7 +48,7 @@ from tqdm import tqdm
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.metrics import compute_metrics_torch, compute_sam_torch, compute_psnr_torch, compute_ssim_torch
 from cubert_pansharp.models.degradation import SRFModel, AnisotropicPSFKernel
-from cubert_pansharp.models.calibration import BandAlignmentModel, EdgeExtractor, edge_ncc_loss
+from cubert_pansharp.models.calibration import BandAlignmentModel, EdgeExtractor, edge_ncc_loss, IndependentBandAlignmentModel
 from cubert_pansharp.logging import get_logger
 
 logger = get_logger()
@@ -689,8 +689,8 @@ class CalibrationSNLSR(SNLSR):
         super().__init__(*args, **kwargs)
 
         if band_alignment_weights_path is not None:
-            self.band_alignment = BandAlignmentModel.from_weights(
-                band_alignment_weights_path, n_bands=self.hsi_bands, poly_degree=band_alignment_poly_degree,
+            self.band_alignment = IndependentBandAlignmentModel.from_weights(
+                band_alignment_weights_path, n_bands=self.hsi_bands, spatial_degree=2,
             )
         else:
             self.band_alignment = BandAlignmentModel(n_bands=self.hsi_bands, poly_degree=band_alignment_poly_degree)
