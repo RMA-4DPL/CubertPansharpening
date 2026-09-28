@@ -227,6 +227,8 @@ output/
 *.png
 *.gif
 *.db
+*.mat
+*.pth
 
 tmp*/
 pymp*/

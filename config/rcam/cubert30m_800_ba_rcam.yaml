@@ -1,0 +1,65 @@
+model:
+  name: rcam_fusion_unsupervised
+  main_loss: mse
+  in_channels: 164
+  out_features: 512
+  hsi_bands: 164
+  hsi_width: 410
+  hsi_height: 410
+  msi_bands: 1
+  msi_width: 820
+  msi_height: 820
+  upsample_steps: 1
+  n_features: 64
+  n_dense: 4
+  n_rcam: 4
+  part_loss_alpha: 0.5
+  psf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_psf_model_ssim.pth
+  srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_srf_model_psnr.pth
+  freeze_srf: False
+  freeze_psf: False
+optimizer:
+  name: adam
+  learning_rate: 1e-3
+training:
+  num_epochs: 300
+  batch_size: 1
+  save_interval: 10
+  validate_interval: 10
+scheduler:
+  name: linear_warmup
+  final_lr: 1e-4
+  patience: 30
+  factor: 0.5
+  metric: Loss
+  warmup_epochs: 30
+report:
+  report_fn: report_fusion_superresolution_plotless
+  enabled: True
+  interval_epoch: 10
+data:
+  train_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800_ba/
+  val_root_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/data_aligned_800_ba/
+  train_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/train_splits.txt
+  val_splits: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/val_splits.txt
+  tile_size: [410, 410]
+  num_workers: 4
+  shuffle_train: True
+  seed: 2049
+  transform:
+    normalize: True
+  keep_in_memory: False
+  sensor_names:
+    - hyperspectral_image
+  augmentation:
+  gpu_id: ~
+wandb:
+  enable: True
+  project: cubert_pansharp
+  name: rcam_cubert30m_800_ba
+  save_visual_reports: True
+  save_final_model: True
+hydra:
+  verbose: DEBUG
+  run:
+    dir: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/${now:%Y-%m-%d}/${now:%H-%M-%S}
