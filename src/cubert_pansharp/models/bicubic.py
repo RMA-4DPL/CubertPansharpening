@@ -1,5 +1,6 @@
 """Bicubic interpolation model for pansharpening"""
 
+from pathlib import Path
 from typing import override
 
 import torch
@@ -23,6 +24,11 @@ class BicubicModel(SuperResolutionModel):
     @property
     def _device(self):
         return self._dummy.device
+
+    def _load_from_state_dict(self, state_dict, prefix, *args, **kwargs):
+        # Older checkpoints saved _dummy as a persistent buffer; drop it so strict loading works
+        state_dict.pop(prefix + "_dummy", None)
+        super()._load_from_state_dict(state_dict, prefix, *args, **kwargs)
 
     @override
     def inference(self, lr_hsi: torch.Tensor, pan: torch.Tensor | None = None):
@@ -76,4 +82,3 @@ class BicubicModel(SuperResolutionModel):
             max_value = max(max_value, target.max().item())
 
         self._val_dataset_statistics = {"min": min_value, "max": max_value}
-
