@@ -8,8 +8,8 @@ model:
   weight_spectral_loss: 0.1
   bicubic_skip: True
   freeze_unmixing: False
-  psf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_psf_model_ssim.pth
-  srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/psf_srf_cubert30m_wald/best_srf_model_psnr.pth
+  psf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/best_psf_model_ssim.pth
+  srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/best_srf_model_psnr.pth
   freeze_srf: False
   freeze_psf: False
   encoder_patch_size: 4

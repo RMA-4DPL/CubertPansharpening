@@ -14,8 +14,8 @@ model:
   n_dense: 4
   n_rcam: 4
   part_loss_alpha: 0.5
-  srf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_srf_model_psnr.pth
-  psf_model_path: /mnt/userdata/darcou/cubert_pansharp/outputs/best_psf_model_ssim.pth
+  srf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/best_srf_model_psnr.pth
+  psf_model_path: /mnt/userdata/darcou/ssd/UniBwM/cubert_scenario_30m/outputs/best_psf_model_ssim.pth
   freeze_srf: False
   freeze_psf: False
 optimizer:
