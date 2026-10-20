@@ -55,6 +55,7 @@ class SuperResolutionModel(ABC, nn.Module):
         from cubert_pansharp.models.gs import GramSchmidtModel
         from cubert_pansharp.models.inr import UnmixingINRNet, UnsupervisedUnmixingINRNet, UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
         from cubert_pansharp.models.snlsr import SNLSR, CalibrationSNLSR
+        from cubert_pansharp.models.snlsr_v1 import SNLSRv1
         
         if hasattr(cfg, "model"):
             model_cfg = cfg.model  # When initializing new model, full config is provided
@@ -100,8 +101,8 @@ class SuperResolutionModel(ABC, nn.Module):
                 dim=model_cfg.dim,
                 num_blocks=model_cfg.num_blocks,
                 scale=model_cfg.scale,
-                srf_model_path=Path(model_cfg.srf_model_path) if hasattr(model_cfg, "srf_model_path") else None,
-                psf_model_path=Path(model_cfg.psf_model_path) if hasattr(model_cfg, "psf_model_path") else None,
+                srf_model_path=Path(model_cfg.srf_model_path) if model_cfg.get("srf_model_path") is not None else None,
+                psf_model_path=Path(model_cfg.psf_model_path) if model_cfg.get("psf_model_path") is not None else None,
                 psf_kernel_size=model_cfg.psf_kernel_size if hasattr(model_cfg, "psf_kernel_size") else 7,
                 freeze_srf=model_cfg.freeze_srf if hasattr(model_cfg, "freeze_srf") else False,
                 freeze_psf=model_cfg.freeze_psf if hasattr(model_cfg, "freeze_psf") else False,
@@ -212,8 +213,10 @@ class SuperResolutionModel(ABC, nn.Module):
                 validate_adapt=model_cfg.validate_adapt if hasattr(model_cfg, "validate_adapt") else False,
                 endmember_init_method=model_cfg.endmember_init_method if hasattr(model_cfg, "endmember_init_method") else "quantiles",
             )
-        elif model_cfg.name.lower() == "snlsr":
-            model = SNLSR(
+        elif model_cfg.name.lower() in ("snlsr", "snlsr_v1"):
+            # snlsr_v1: checkpoints trained before the bilinear upsampling of SNLSR (see snlsr_v1.py)
+            snlsr_cls = SNLSRv1 if model_cfg.name.lower() == "snlsr_v1" else SNLSR
+            model = snlsr_cls(
                 hsi_bands=model_cfg.hsi_bands,
                 msi_bands=model_cfg.msi_bands,
                 scale=model_cfg.scale if hasattr(model_cfg, "scale") else 4,
@@ -289,6 +292,10 @@ class SuperResolutionModel(ABC, nn.Module):
         if "pretrained_snlsr_path" in checkpoint["model_cfg"]:
             logger.warning(f"Ignoring pretrained SNLSR weights from {checkpoint['model_cfg']['pretrained_snlsr_path']} (the model should already contain pretrained encoder/docoder weights).")
             checkpoint["model_cfg"]["pretrained_snlsr_path"] = None
+        # Same for the PSF/SRF initialisation weights: the trained operators are restored from the state dict below.
+        for key in ("psf_model_path", "srf_model_path"):
+            if checkpoint["model_cfg"].get(key) is not None:
+                checkpoint["model_cfg"][key] = None
         model = SuperResolutionModel.build_model(checkpoint["model_cfg"])
         model.load_state_dict(checkpoint["model_state_dict"])
         return model

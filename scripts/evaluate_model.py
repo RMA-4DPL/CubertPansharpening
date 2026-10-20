@@ -16,12 +16,20 @@ from tqdm import tqdm
 from cubert_pansharp.io.dataset import get_dataloader
 from cubert_pansharp.models import SuperResolutionModel
 from cubert_pansharp.models.bicubic import BicubicModel
-from cubert_pansharp.models.degradation import AnisotropicPSFKernel, SRFModel
+from cubert_pansharp.models.degradation import AnisotropicPSFKernel, GaussianSRFModel, SRFModel
 from cubert_pansharp.models.hysure import HySure
 from cubert_pansharp.models.inr import UnsupervisedUnmixingINRNetV2, UnsupervisedUnmixingINRNetV3
 from cubert_pansharp.models.snlsr import CalibrationSNLSR
 from cubert_pansharp.models.metrics import compute_psnr_torch, compute_sam_torch, compute_ssim_torch, baseline_qnr_components, filtered_qnr_components, filtered_regression_qnr_components, regression_qnr_components
 from cubert_pansharp.utils.device import load_device
+
+
+def load_srf(path: Path, n_bands: int) -> torch.nn.Module:
+    # SRFModel stores softmax logits ("weights"), GaussianSRFModel its mixture parameters ("srf_param")
+    state_dict = torch.load(path, map_location="cpu")
+    srf_model = GaussianSRFModel(n_bands) if "srf_param" in state_dict else SRFModel(n_bands)
+    srf_model.load_state_dict(state_dict)
+    return srf_model
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
@@ -54,6 +62,8 @@ if __name__ == "__main__":
     parser.add_argument("--no_qnr", action="store_true", help="Skip QNR computation entirely (qnr/d_lambda/d_s left as NaN); useful when only inference time or reference-based metrics matter")
     parser.add_argument("--fallback_psf", type=Path, default=None, help="Path to a standalone PSF model checkpoint, used for degradation when the loaded model has no psf_model attribute (e.g. classical baselines) and --wald is not set")
     parser.add_argument("--fallback_srf", type=Path, default=None, help="Path to a standalone SRF model checkpoint, used for degradation when the loaded model has no srf_model attribute (e.g. classical baselines) and --wald is not set")
+    parser.add_argument("--eval_psf", type=Path, default=None, help="Path to a frozen PSF checkpoint used for degradation for every method, overriding the model's own psf_model and --fallback_psf (only used when --wald is not set)")
+    parser.add_argument("--eval_srf", type=Path, default=None, help="Path to a frozen SRF checkpoint (SRFModel or GaussianSRFModel) used for degradation for every method, overriding the model's own srf_model and --fallback_srf (only used when --wald is not set)")
 
     args = parser.parse_args()
 
@@ -79,6 +89,16 @@ if __name__ == "__main__":
         fallback_psf_model.eval()
 
     fallback_srf_model = None  # lazily built once the number of HSI bands is known from the first batch
+
+    eval_psf_model = None
+    if args.eval_psf is not None:
+        eval_psf_model = AnisotropicPSFKernel.from_weights(args.eval_psf).to(device)
+        eval_psf_model.eval()
+
+    eval_srf_model = None  # lazily built once the number of HSI bands is known from the first batch
+
+    if args.wald and (args.eval_psf is not None or args.eval_srf is not None):
+        print("WARNING: --eval_psf/--eval_srf are ignored for samples with a ground truth when --wald is set.")
 
     dataloader = get_dataloader(
         root_dir=args.data_path,
@@ -113,6 +133,7 @@ if __name__ == "__main__":
         f.write(f"# batch_size={args.batch_size}, num_workers={args.num_workers}, window_size={args.window_size}\n")
         f.write(f"# p={args.p}, q={args.q}, alpha={args.alpha}, beta={args.beta}\n")
         f.write(f"# scale_factor={args.scale_factor}\n")
+        f.write(f"# eval_psf={args.eval_psf}, eval_srf={args.eval_srf}, fallback_psf={args.fallback_psf}, fallback_srf={args.fallback_srf}\n")
         f.write("batch_idx\tqnr\td_lambda\td_s\tPSNR(PAN)\tPSNR(HSI)\tSSIM\tSAM\tL1-Loss\tMSE\tInference(ms)\n")
 
         for batch_idx, batch in tqdm(enumerate(dataloader), total=len(dataloader), desc=f"Computing {args.qnr_type} QNR"):
@@ -216,18 +237,25 @@ if __name__ == "__main__":
                 mse_score = None
 
                 if hr_hsi is None:
-                    if hasattr(model, "psf_model"):
+                    if eval_psf_model is not None:
+                        psf_model = eval_psf_model
+                    elif hasattr(model, "psf_model"):
                         psf_model = model.psf_model
                     else:
                         assert fallback_psf_model is not None, f"{type(model).__name__} has no psf_model; provide --fallback_psf"
                         psf_model = fallback_psf_model
 
-                    if hasattr(model, "srf_model"):
+                    if args.eval_srf is not None:
+                        if eval_srf_model is None:
+                            eval_srf_model = load_srf(args.eval_srf, n_bands=pred_hsi.shape[1]).to(device)
+                            eval_srf_model.eval()
+                        srf_model = eval_srf_model
+                    elif hasattr(model, "srf_model"):
                         srf_model = model.srf_model
                     else:
                         assert args.fallback_srf is not None, f"{type(model).__name__} has no srf_model; provide --fallback_srf"
                         if fallback_srf_model is None:
-                            fallback_srf_model = SRFModel.from_weights(args.fallback_srf, n_bands=pred_hsi.shape[1]).to(device)
+                            fallback_srf_model = load_srf(args.fallback_srf, n_bands=pred_hsi.shape[1]).to(device)
                             fallback_srf_model.eval()
                         srf_model = fallback_srf_model
 

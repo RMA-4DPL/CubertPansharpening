@@ -24,23 +24,36 @@ import wandb
 from skimage.transform import resize
 
 
-N_EPOCHS = 1000
 BATCH_SIZE = 8
-N_BANDS = 164
+# Kept at 7: AnisotropicPSFKernel.from_weights() rebuilds the kernel with its default size,
+# so the evaluation and the models would silently use 7 whatever is trained here.
 KERNEL_SIZE = 7
 LEARNING_RATE = 1e-3
 FINAL_LR = 1e-4
-T_0 = N_EPOCHS // 8
 CUDA_DEVICE_ID = 0
-USE_WANDB = True  # Optionally set to False to disable Weights & Biases logging and visualization
 
-device = load_device(CUDA_DEVICE_ID)
+def get_srf_weights(srf_model: torch.nn.Module) -> torch.Tensor:
+    if isinstance(srf_model, SRFModel):
+        return srf_model.get_srf_weights()
+    return srf_model._srf_generator()
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Estimates the PSF and SRF for the CubertX20 dataset")
     parser.add_argument("data_dir", type=Path, help="Directory containing the prepared dataset with train/val splits and normalization stats")
     parser.add_argument("output_dir", type=Path, help="Directory to save the estimated PSF and SRF models and artifacts")
+    parser.add_argument("--splits", type=Path, default=None, help="Optional split file (e.g. train_splits.txt) restricting the samples used for the estimation. All .mat files are used if omitted.")
+    parser.add_argument("--srf_type", choices=["softmax", "gaussian"], default="softmax", help="'softmax' (SRFModel, loaded by evaluate_model.py --fallback_srf, prepare_dataset_cubertx20.py and most models) or 'gaussian' (GaussianSRFModel, used by DAEM).")
+    parser.add_argument("--epochs", type=int, default=1000, help="Number of epochs (alternating SRF / PSF phases)")
+    parser.add_argument("--run_name", type=str, default="PSF-SRF-Estimation", help="Weights & Biases run name")
+    parser.add_argument("--no_wandb", action="store_true", help="Disable Weights & Biases logging")
+    parser.add_argument("--device", type=int, default=CUDA_DEVICE_ID, help="CUDA device id")
     args = parser.parse_args() 
+
+    N_EPOCHS = args.epochs
+    T_0 = max(1, N_EPOCHS // 8)
+    USE_WANDB = not args.no_wandb
+    device = load_device(args.device)
 
     assert args.data_dir.exists(), f"Data directory {args.data_dir} does not exist."
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -51,14 +64,20 @@ if __name__ == "__main__":
         device=device,
         shuffle=True,
         num_workers=4,
-        keep_in_memory=True
+        keep_in_memory=True,
+        selected_files=args.splits,
     )
+    assert len(train_loader.dataset) >= BATCH_SIZE, f"Only {len(train_loader.dataset)} samples found in {args.data_dir} (splits: {args.splits})."
+    N_BANDS = train_loader.dataset[0]["lr_hsi"].shape[0]
 
     if USE_WANDB:
         wandb.init(
             project="cubert_pansharp",
-            name="PSF-SRF-Estimation",
+            name=args.run_name,
             config={
+                "data_dir": str(args.data_dir),
+                "splits": str(args.splits),
+                "srf_type": args.srf_type,
                 "epochs": N_EPOCHS,
                 "batch_size": BATCH_SIZE,
                 "learning_rate": LEARNING_RATE,
@@ -68,7 +87,7 @@ if __name__ == "__main__":
             }
         )
 
-    srf_model = GaussianSRFModel(N_BANDS).to(device)
+    srf_model = (SRFModel(N_BANDS) if args.srf_type == "softmax" else GaussianSRFModel(N_BANDS)).to(device)
     psf_model = AnisotropicPSFKernel(kernel_size=KERNEL_SIZE).to(device)
 
     opt_srf = torch.optim.Adam(srf_model.parameters(), lr=LEARNING_RATE)
@@ -103,7 +122,7 @@ if __name__ == "__main__":
 
 
             # Save the parameters of the current epoch
-            weights_srf = srf_model._srf_generator().cpu().detach().numpy().squeeze()
+            weights_srf = get_srf_weights(srf_model).cpu().detach().numpy().squeeze()
             kernel_psf = psf_model.get_kernel().cpu().detach().numpy().squeeze()
         
             output_dir_srf = args.output_dir / "srf_weights"
@@ -185,7 +204,7 @@ if __name__ == "__main__":
     if USE_WANDB:   
         wandb.finish()
 
-    srf = srf_model._srf_generator().cpu().detach().numpy().squeeze()
+    srf = get_srf_weights(srf_model).cpu().detach().numpy().squeeze()
     psf_cpu = psf_model.get_kernel().cpu().detach().numpy().squeeze()
 
     torch.save(srf_model.state_dict(), args.output_dir / "srf_model.pth")
@@ -221,7 +240,7 @@ if __name__ == "__main__":
     msi_cpu = batch["hr_msi"].cpu().detach().numpy()[0, 0]  # (H, W)
     hsi_cpu = batch["lr_hsi"].cpu().detach().numpy()[0]
 
-    msi_cpu_downsampled = resize(msi_cpu, (400, 400), order=3)
+    msi_cpu_downsampled = resize(msi_cpu, hsi_cpu.shape[1:], order=3)
 
     with torch.no_grad():
         pred_msi_psf = psf_model(batch["hr_msi"].to(device), target_size=batch["lr_hsi"].shape[2:])

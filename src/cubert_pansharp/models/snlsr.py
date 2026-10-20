@@ -373,6 +373,9 @@ class SNLSR(SuperResolutionModel):
     """Spectral-prior-based HSI super-resolution model, fused progressively with a HR-MSI/PAN.
     """
 
+    # Upsampling module of each stage, overridden by `SNLSRv1` (`snlsr_v1.py`) for older checkpoints
+    upsample_cls = BilinearUpsample
+
     def __init__(
         self,
         hsi_bands: int,
@@ -484,7 +487,7 @@ class SNLSR(SuperResolutionModel):
             is_last_stage = stage_idx == len(stage_factors) - 1
             upsample_layers = [
                 nn.Conv2d(n_features * 4, n_features, kernel_size=1),
-                BilinearUpsample(scale=stage_scale, n_features=n_features),
+                self.upsample_cls(scale=stage_scale, n_features=n_features),
             ]
             if is_last_stage:
                 upsample_layers.append(nn.Conv2d(n_features, n_materials, kernel_size=3, padding=1))
