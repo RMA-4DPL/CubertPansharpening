@@ -234,3 +234,4 @@ tmp*/
 pymp*/
 
 notebooks/figures/
+*.sh
