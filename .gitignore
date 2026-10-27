@@ -232,3 +232,5 @@ output/
 
 tmp*/
 pymp*/
+
+notebooks/figures/
